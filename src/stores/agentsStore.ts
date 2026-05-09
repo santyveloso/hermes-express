@@ -1,7 +1,7 @@
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 import { type AgentInstance, type AgentStatus } from '../types/multiagent'
-import { fetchAgents, type BridgeAgent } from '../lib/bridge'
+import { fetchAgents, agentAction, type BridgeAgent, type AgentActionResult } from '../lib/bridge'
 
 // Predefined agent profiles matching the multi-agent architecture
 export interface AgentProfile {
@@ -96,7 +96,7 @@ export const AGENT_PROFILES: AgentProfile[] = [
   },
 ]
 
-function createInstance(profile: AgentProfile, modelOverride?: string): AgentInstance {
+function createInstance(profile: AgentProfile, modelOverride?: string, pid?: number): AgentInstance {
   return {
     id: `${profile.id}_${Date.now()}`,
     profile: profile.id,
@@ -105,6 +105,7 @@ function createInstance(profile: AgentProfile, modelOverride?: string): AgentIns
     model: modelOverride || profile.model,
     status: 'idle' as AgentStatus,
     mode: 'background' as const,
+    pid,
     started_at: new Date().toISOString(),
     uptime_seconds: 0,
     token_usage: { prompt: 0, completion: 0, total: 0 },
@@ -122,17 +123,23 @@ interface AgentsStore {
   loading: boolean
   error: string | null
   fetchFromBridge: () => Promise<void>
-  addAgent: (profileId: string, modelOverride?: string) => string
+  addAgent: (profileId: string, modelOverride?: string) => Promise<string>
   removeAgent: (id: string) => void
   updateAgentStatus: (id: string, status: AgentStatus) => void
   updateAgentTask: (id: string, taskId: string | undefined) => void
   updateAgentModel: (id: string, model: string) => void
-  toggleAgentFreeze: (id: string) => void
-  resetAgent: (id: string) => void
-  killAgent: (id: string) => void
-  stopAgent: (id: string) => void
+  toggleAgentFreeze: (id: string) => Promise<void>
+  resetAgent: (id: string) => Promise<void>
+  killAgent: (id: string) => Promise<void>
+  stopAgent: (id: string) => Promise<void>
   tick: () => void
   getAgentsByProfile: (profileId: string) => AgentInstance[]
+  /** Apply bridge action result to local state */
+  _applyActionResult: (id: string, result: AgentActionResult) => void
+}
+
+function findProfileId(agent: AgentInstance): string {
+  return agent.profile
 }
 
 export const useAgentsStore = create<AgentsStore>()(
@@ -147,18 +154,23 @@ export const useAgentsStore = create<AgentsStore>()(
         try {
           const bridgeAgents = await fetchAgents()
           if (bridgeAgents.length > 0) {
+            const existing = get().agents
+            const existingMap = new Map(existing.map(a => [a.id, a]))
             const instances: AgentInstance[] = bridgeAgents.map((a: BridgeAgent) => {
               const profile = AGENT_PROFILES.find(p => p.id === a.profile)
+              const existing = existingMap.get(a.id || a.profile)
               return {
                 id: a.id || a.profile,
                 profile: a.profile,
                 name: a.name || profile?.name || a.profile,
                 persona: profile ? { name: profile.name, emoji: profile.emoji } : { name: a.profile, emoji: '🤖' },
                 model: a.model || profile?.model || 'unknown',
-                status: 'idle' as AgentStatus,
+                status: (a.status as AgentStatus) || 'idle',
                 mode: 'background' as const,
-                started_at: new Date().toISOString(),
-                uptime_seconds: 0,
+                pid: a.pid,
+                started_at: existing?.started_at || new Date().toISOString(),
+                // Preserve existing uptime if agent already exists (prevents reset on navigation)
+                uptime_seconds: existing?.uptime_seconds ?? a.uptime_seconds ?? 0,
                 token_usage: { prompt: 0, completion: 0, total: 0 },
                 tools_enabled: a.tools_enabled || profile?.defaultTools || [],
                 skills_loaded: profile?.defaultSkills || [],
@@ -177,31 +189,56 @@ export const useAgentsStore = create<AgentsStore>()(
         }
       },
 
-      addAgent: (profileId, modelOverride) => {
+      /**
+       * Add agent — spawns a real Hermes process via bridge.
+       * Falls back to local-only if bridge is unreachable.
+       */
+      addAgent: async (profileId, modelOverride) => {
         const profile = AGENT_PROFILES.find(p => p.id === profileId)
         if (!profile) return ''
+
         const instance = createInstance(profile, modelOverride)
-        // Start as 'starting' then transition to 'idle' after a brief moment
+        const id = instance.id
+
+        // Optimistically add as 'starting'
         set((s) => ({
           agents: [...s.agents, { ...instance, status: 'starting' as AgentStatus }],
         }))
-        // Simulate startup delay
-        setTimeout(() => {
+
+        // Spawn via bridge
+        const result: AgentActionResult = await agentAction(profileId, 'start')
+        if (result.ok) {
           set((s) => ({
             agents: s.agents.map(a =>
-              a.id === instance.id ? { ...a, status: 'idle' as AgentStatus } : a
+              a.id === id
+                ? {
+                    ...a,
+                    status: 'idle' as AgentStatus,
+                    pid: result.pid,
+                    started_at: new Date().toISOString(),
+                  }
+                : a
             ),
           }))
-        }, 1200)
-        return instance.id
+        } else {
+          // Bridge unreachable or already running — transition to idle after brief delay
+          setTimeout(() => {
+            set((s) => ({
+              agents: s.agents.map(a =>
+                a.id === id ? { ...a, status: 'idle' as AgentStatus } : a
+              ),
+            }))
+          }, 1200)
+        }
+        return id
       },
 
       removeAgent: (id) => set((s) => ({ agents: s.agents.filter(a => a.id !== id) })),
-      
+
       updateAgentStatus: (id, status) => set((s) => ({
         agents: s.agents.map(a => a.id === id ? { ...a, status, last_heartbeat: new Date().toISOString() } : a)
       })),
-      
+
       updateAgentTask: (id, taskId) => set((s) => ({
         agents: s.agents.map(a => a.id === id ? { ...a, current_task_id: taskId } : a)
       })),
@@ -210,21 +247,73 @@ export const useAgentsStore = create<AgentsStore>()(
         agents: s.agents.map(a => a.id === id ? { ...a, model, last_heartbeat: new Date().toISOString() } : a)
       })),
 
-      stopAgent: (id) => set((s) => ({
-        agents: s.agents.map(a => a.id === id ? { ...a, status: 'stopped' as AgentStatus, current_task_id: undefined, last_heartbeat: new Date().toISOString() } : a)
-      })),
+      /** Stop agent via bridge signal (SIGTERM) */
+      stopAgent: async (id) => {
+        const agent = get().agents.find(a => a.id === id)
+        if (!agent) return
+        const result: AgentActionResult = await agentAction(findProfileId(agent), 'stop')
+        get()._applyActionResult(id, result)
+        if (!result.ok) {
+          // Fallback: local state change
+          set((s) => ({
+            agents: s.agents.map(a =>
+              a.id === id ? { ...a, status: 'stopped' as AgentStatus, current_task_id: undefined, last_heartbeat: new Date().toISOString() } : a
+            ),
+          }))
+        }
+      },
 
-      toggleAgentFreeze: (id) => set((s) => ({
-        agents: s.agents.map(a => a.id === id ? { ...a, status: (a.status === 'frozen' ? 'idle' : 'frozen') as AgentStatus, last_heartbeat: new Date().toISOString() } : a)
-      })),
+      /** Freeze/unfreeze agent via bridge (SIGSTOP/SIGCONT) */
+      toggleAgentFreeze: async (id) => {
+        const agent = get().agents.find(a => a.id === id)
+        if (!agent) return
+        const isFrozen = agent.status === 'frozen'
+        const result: AgentActionResult = await agentAction(findProfileId(agent), isFrozen ? 'unfreeze' : 'freeze')
+        get()._applyActionResult(id, result)
+        if (!result.ok) {
+          set((s) => ({
+            agents: s.agents.map(a =>
+              a.id === id ? { ...a, status: (isFrozen ? 'idle' : 'frozen') as AgentStatus, last_heartbeat: new Date().toISOString() } : a
+            ),
+          }))
+        }
+      },
 
-      resetAgent: (id) => set((s) => ({
-        agents: s.agents.map(a => a.id === id ? { ...a, status: 'starting' as AgentStatus, current_task_id: undefined, uptime_seconds: 0, token_usage: { prompt: 0, completion: 0, total: 0 }, last_heartbeat: new Date().toISOString() } : a)
-      })),
+      /** Reset agent via bridge (SIGKILL + spawn) */
+      resetAgent: async (id) => {
+        const agent = get().agents.find(a => a.id === id)
+        if (!agent) return
+        set((s) => ({
+          agents: s.agents.map(a =>
+            a.id === id ? { ...a, status: 'starting' as AgentStatus, current_task_id: undefined, last_heartbeat: new Date().toISOString() } : a
+          ),
+        }))
+        const result: AgentActionResult = await agentAction(findProfileId(agent), 'reset')
+        if (result.ok) {
+          set((s) => ({
+            agents: s.agents.map(a =>
+              a.id === id ? { ...a, status: 'idle' as AgentStatus, pid: result.pid, uptime_seconds: 0, token_usage: { prompt: 0, completion: 0, total: 0 } } : a
+            ),
+          }))
+        } else {
+          // Fallback
+          set((s) => ({
+            agents: s.agents.map(a =>
+              a.id === id ? { ...a, status: 'idle' as AgentStatus, uptime_seconds: 0, token_usage: { prompt: 0, completion: 0, total: 0 } } : a
+            ),
+          }))
+        }
+      },
 
-      killAgent: (id) => set((s) => ({
-        agents: s.agents.filter(a => a.id !== id)
-      })),
+      /** Kill agent via bridge (SIGKILL + remove from tracking) */
+      killAgent: async (id) => {
+        const agent = get().agents.find(a => a.id === id)
+        if (!agent) return
+        await agentAction(findProfileId(agent), 'kill')
+        set((s) => ({
+          agents: s.agents.filter(a => a.id !== id)
+        }))
+      },
 
       tick: () => set((s) => ({
         agents: s.agents.map(a => ({
@@ -235,6 +324,23 @@ export const useAgentsStore = create<AgentsStore>()(
 
       getAgentsByProfile: (profileId) => {
         return get().agents.filter(a => a.profile === profileId)
+      },
+
+      /** Shared helper to apply bridge action result to local agent state */
+      _applyActionResult: (id, result) => {
+        if (!result.ok) return
+        set((s) => ({
+          agents: s.agents.map(a =>
+            a.id === id
+              ? {
+                  ...a,
+                  status: (result.status as AgentStatus) || a.status,
+                  pid: result.pid ?? a.pid,
+                  last_heartbeat: new Date().toISOString(),
+                }
+              : a
+          ),
+        }))
       },
     }),
     { name: 'hermes-agents' }

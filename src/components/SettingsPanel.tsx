@@ -172,7 +172,7 @@ export default function SettingsPanel() {
         </div>
 
         <p className="text-[10px] text-[var(--theme-muted)] pt-4 border-t border-[var(--theme-border)]">
-          Hermes Express v0.3.0 · Settings are persisted in localStorage
+          Hermes Express v0.5.0 · Settings are persisted in localStorage
         </p>
       </motion.div>
     </div>

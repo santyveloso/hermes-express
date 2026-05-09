@@ -11,6 +11,7 @@ import VaultBrowser from './components/VaultBrowser'
 import Dashboard from './components/Dashboard'
 import AgentPool from './components/AgentPool'
 import TaskBoard from './components/TaskBoard'
+import ArchivePage from './components/ArchivePage'
 import CronJobs from './components/CronJobs'
 import SwarmView from './components/SwarmView'
 import SettingsPanel from './components/SettingsPanel'
@@ -41,12 +42,20 @@ export default function App() {
   const { settings: appSettings, updateSettings: updateAppSettings } = useSettingsStore()
   const [theme, setTheme] = useState<'dark' | 'light' | 'scifi'>(appSettings.theme)
   const [error, setError] = useState<Error | null>(null)
-  const [activeView, setActiveView] = useState<ViewType>('chat')
+  const [activeView, setActiveView] = useState<ViewType>(() => {
+    const saved = typeof window !== 'undefined' ? localStorage.getItem('hermes-active-view') : null
+    return (saved && ['chat','vault','dashboard','tasks','agents','swarm','cron','settings','archive'].includes(saved)) ? saved as ViewType : 'chat'
+  })
   const [showEmergency, setShowEmergency] = useState(false)
   const [showChangelog, setShowChangelog] = useState(false)
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
   const [sidebarWidth, setSidebarWidth] = useState(256)
   const [micTrigger, setMicTrigger] = useState(0)
+
+  // Persist active view across reloads
+  useEffect(() => {
+    try { localStorage.setItem('hermes-active-view', activeView) } catch {}
+  }, [activeView])
   const { send, sessions } = useChatStore()
 
   useEffect(() => {
@@ -119,6 +128,7 @@ export default function App() {
   const viewTitle: Record<ViewType, string> = {
     chat: 'Chat', vault: 'Obsidian Vault', dashboard: 'Dashboard',
     tasks: 'Task Board', agents: 'Agent Pool', swarm: 'Swarm Debates', cron: 'Cron Jobs', settings: 'Settings',
+    archive: 'Archive',
   }
 
   if (error) return <ErrorBoundaryFallback error={error} reset={() => setError(null)} />
@@ -178,11 +188,12 @@ export default function App() {
           </div>
           {activeView === 'vault' && <ErrorBoundary label="Vault browser error"><VaultBrowser /></ErrorBoundary>}
           {activeView === 'dashboard' && <ErrorBoundary label="Dashboard error"><Dashboard /></ErrorBoundary>}
-          {activeView === 'tasks' && <ErrorBoundary label="Task board error"><TaskBoard /></ErrorBoundary>}
+          {activeView === 'tasks' && <ErrorBoundary label="Task board error"><TaskBoard onNavigate={setActiveView} /></ErrorBoundary>}
           {activeView === 'agents' && <ErrorBoundary label="Agent pool error"><AgentPool /></ErrorBoundary>}
           {activeView === 'swarm' && <ErrorBoundary label="Swarm view error"><SwarmView /></ErrorBoundary>}
           {activeView === 'cron' && <ErrorBoundary label="Cron jobs error"><CronJobs /></ErrorBoundary>}
           {activeView === 'settings' && <ErrorBoundary label="Settings error"><SettingsPanel /></ErrorBoundary>}
+          {activeView === 'archive' && <ErrorBoundary label="Archive error"><ArchivePage onBack={() => setActiveView('tasks')} /></ErrorBoundary>}
         </div>
 
         {/* Status bar footer */}

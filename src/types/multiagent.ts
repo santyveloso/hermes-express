@@ -10,6 +10,8 @@ export interface Task {
   status: TaskStatus
   priority: TaskPriority
   assignee_profile?: string
+  assignee_profiles?: string[]  // multiple agents for a task
+  task_number?: number          // sequential #1, #2, #3
   model_override?: string
   tags: string[]
   parent_ids: string[]

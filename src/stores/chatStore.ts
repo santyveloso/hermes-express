@@ -476,12 +476,13 @@ export const useChatStore = create<ChatStore>((set, get) => {
     try {
       const bridgeSessions = await loadAppSessions()
       if (!bridgeSessions.length) return
-      // Merge folderId from localStorage (which has user's folder assignments) into bridge sessions
+      // Merge folderId — localStorage is the authority for folder assignments,
+      // bridge may have stale data. LocalStorage takes precedence over bridge.
       const localSessions = loadPersistedSessions()
       const folderMap = new Map(localSessions.filter(s => s.folderId).map(s => [s.id, s.folderId]))
       const sessions = bridgeSessions.map(s => ({
         ...s,
-        folderId: s.folderId || folderMap.get(s.id) || null,
+        folderId: folderMap.get(s.id) ?? s.folderId ?? null,
       }))
       const entries = await Promise.all(sessions.map(async (session) => [session.id, await loadAppMessages(session.id)] as const))
       const messagesBySession = Object.fromEntries(entries)

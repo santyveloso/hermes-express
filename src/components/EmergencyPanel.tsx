@@ -23,46 +23,69 @@ const ACTION_CONFIG: Record<EmergencyAction, { icon: any; label: string; descrip
 }
 
 export default function EmergencyPanel({ onClose }: { onClose: () => void }) {
-  const { agents, updateAgentStatus } = useAgentsStore()
+  const { agents, stopAgent, toggleAgentFreeze, resetAgent, killAgent } = useAgentsStore()
   const [confirm, setConfirm] = useState<ConfirmState | null>(null)
   const [log, setLog] = useState<string[]>([])
+  const [actioning, setActioning] = useState(false)
 
   const addLog = (msg: string) => setLog((prev) => [msg, ...prev].slice(0, 20))
 
-  const executeAction = (action: EmergencyAction, agentId?: string) => {
+  const executeAction = async (action: EmergencyAction, agentId?: string) => {
     const cfg = ACTION_CONFIG[action]
+    setActioning(true)
     addLog(`🔴 ${cfg.label}${agentId ? ` on ${agentId}` : ' — ALL AGENTS'}`)
 
-    switch (action) {
-      case 'cancel':
-        if (agentId) updateAgentStatus(agentId, 'idle')
-        addLog(`  → Signal sent to ${agentId || 'all agents'}`)
-        break
-      case 'kill':
-        if (agentId) updateAgentStatus(agentId, 'stopped')
-        addLog(`  → Process killed${agentId ? ` (${agentId})` : ''}`)
-        break
-      case 'freeze':
-        if (agentId) updateAgentStatus(agentId, 'frozen')
-        addLog(`  → Frozen${agentId ? ` (${agentId})` : ''}`)
-        break
-      case 'unfreeze':
-        if (agentId) updateAgentStatus(agentId, 'idle')
-        addLog(`  → Resumed${agentId ? ` (${agentId})` : ''}`)
-        break
-      case 'reset':
-        if (agentId) {
-          updateAgentStatus(agentId, 'stopped')
-          setTimeout(() => updateAgentStatus(agentId, 'idle'), 500)
+    try {
+      switch (action) {
+        case 'cancel': {
+          if (agentId) {
+            await stopAgent(agentId)
+            addLog(`  ✓ ${agentId} stopped via SIGTERM`)
+          }
+          break
         }
-        addLog(`  → Reset cycle initiated${agentId ? ` (${agentId})` : ''}`)
-        break
-      case 'emergency_stop':
-        agents.forEach((a) => updateAgentStatus(a.id, 'frozen'))
-        addLog(`  → ALL AGENTS FROZEN (${agents.length} total)`)
-        break
+        case 'kill': {
+          if (agentId) {
+            await killAgent(agentId)
+            addLog(`  ✓ ${agentId} killed via SIGKILL`)
+          }
+          break
+        }
+        case 'freeze': {
+          if (agentId) {
+            await toggleAgentFreeze(agentId)
+            addLog(`  ✓ ${agentId} frozen (SIGSTOP)`)
+          }
+          break
+        }
+        case 'unfreeze': {
+          if (agentId) {
+            await toggleAgentFreeze(agentId)
+            addLog(`  ✓ ${agentId} resumed (SIGCONT)`)
+          }
+          break
+        }
+        case 'reset': {
+          if (agentId) {
+            await resetAgent(agentId)
+            addLog(`  ✓ ${agentId} reset (SIGKILL + restart)`)
+          }
+          break
+        }
+        case 'emergency_stop': {
+          for (const a of agents) {
+            await stopAgent(a.id)
+          }
+          addLog(`  ✓ ALL AGENTS STOPPED (${agents.length} total)`)
+          break
+        }
+      }
+    } catch (e) {
+      addLog(`  ✗ Error: ${String(e)}`)
+    } finally {
+      setActioning(false)
+      setConfirm(null)
     }
-    setConfirm(null)
   }
 
   const handleConfirm = () => {
@@ -106,6 +129,7 @@ export default function EmergencyPanel({ onClose }: { onClose: () => void }) {
               <AgentControl
                 key={agent.id}
                 agent={agent}
+                disabled={actioning}
                 onAction={(action) => {
                   if (ACTION_CONFIG[action].danger) {
                     setConfirm({ action, agentId: agent.id, label: ACTION_CONFIG[action].label, description: ACTION_CONFIG[action].description })
@@ -123,9 +147,10 @@ export default function EmergencyPanel({ onClose }: { onClose: () => void }) {
               onClick={() => setConfirm({
                 action: 'emergency_stop',
                 label: 'EMERGENCY STOP',
-                description: 'This will freeze ALL running agents immediately. Active tasks will be interrupted.',
+                description: 'This will stop ALL running agents immediately. Active tasks will be interrupted.',
               })}
-              className="w-full flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-[var(--theme-danger)]/10 border border-[var(--theme-danger)]/30 text-[var(--theme-danger)] text-sm font-medium hover:bg-[var(--theme-danger)]/20 transition-colors"
+              disabled={actioning}
+              className="w-full flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-[var(--theme-danger)]/10 border border-[var(--theme-danger)]/30 text-[var(--theme-danger)] text-sm font-medium hover:bg-[var(--theme-danger)]/20 disabled:opacity-50 transition-colors"
             >
               <Bomb className="w-4 h-4" />
               EMERGENCY STOP — All Agents
@@ -149,12 +174,14 @@ export default function EmergencyPanel({ onClose }: { onClose: () => void }) {
                     <div className="flex gap-2 mt-3">
                       <button
                         onClick={handleConfirm}
-                        className="px-4 py-1.5 rounded-lg bg-[var(--theme-danger)] text-white text-xs font-medium hover:opacity-90 transition-opacity"
+                        disabled={actioning}
+                        className="px-4 py-1.5 rounded-lg bg-[var(--theme-danger)] text-white text-xs font-medium hover:opacity-90 disabled:opacity-50 transition-opacity"
                       >
-                        Confirm {confirm.label}
+                        {actioning ? 'Executing...' : `Confirm ${confirm.label}`}
                       </button>
                       <button
                         onClick={() => setConfirm(null)}
+                        disabled={actioning}
                         className="px-4 py-1.5 rounded-lg bg-[var(--theme-panel)] text-[var(--theme-text)] text-xs hover:bg-[var(--theme-card)] transition-colors"
                       >
                         Cancel
@@ -183,7 +210,7 @@ export default function EmergencyPanel({ onClose }: { onClose: () => void }) {
   )
 }
 
-function AgentControl({ agent, onAction }: { agent: AgentInstance; onAction: (action: EmergencyAction) => void }) {
+function AgentControl({ agent, disabled, onAction }: { agent: AgentInstance; disabled: boolean; onAction: (action: EmergencyAction) => void }) {
   const statusColor: Record<string, string> = {
     idle: 'var(--theme-muted)', busy: 'var(--theme-success)', frozen: 'var(--theme-accent)',
     stopped: 'var(--theme-warning)', error: 'var(--theme-danger)', starting: 'var(--theme-warning)',
@@ -201,22 +228,23 @@ function AgentControl({ agent, onAction }: { agent: AgentInstance; onAction: (ac
         </div>
       </div>
       <div className="flex items-center gap-1">
-        <MiniBtn icon={Square} label="Cancel" color="var(--theme-warning)" onClick={() => onAction('cancel')} />
+        <MiniBtn icon={Square} label="Cancel" color="var(--theme-warning)" onClick={() => onAction('cancel')} disabled={disabled} />
         <MiniBtn icon={Snowflake} label={agent.status === 'frozen' ? 'Unfreeze' : 'Freeze'}
           color={agent.status === 'frozen' ? 'var(--theme-success)' : 'var(--theme-accent)'}
-          onClick={() => onAction(agent.status === 'frozen' ? 'unfreeze' : 'freeze')} />
-        <MiniBtn icon={RotateCcw} label="Reset" color="var(--theme-warning)" onClick={() => onAction('reset')} />
-        <MiniBtn icon={Skull} label="Kill" color="var(--theme-danger)" onClick={() => onAction('kill')} />
+          onClick={() => onAction(agent.status === 'frozen' ? 'unfreeze' : 'freeze')} disabled={disabled} />
+        <MiniBtn icon={RotateCcw} label="Reset" color="var(--theme-warning)" onClick={() => onAction('reset')} disabled={disabled} />
+        <MiniBtn icon={Skull} label="Kill" color="var(--theme-danger)" onClick={() => onAction('kill')} disabled={disabled} />
       </div>
     </div>
   )
 }
 
-function MiniBtn({ icon: Icon, label, color, onClick }: { icon: any; label: string; color: string; onClick: () => void }) {
+function MiniBtn({ icon: Icon, label, color, onClick, disabled }: { icon: any; label: string; color: string; onClick: () => void; disabled?: boolean }) {
   return (
     <button
       onClick={onClick}
-      className="p-1.5 rounded-lg hover:bg-[var(--theme-card)] transition-colors"
+      disabled={disabled}
+      className="p-1.5 rounded-lg hover:bg-[var(--theme-card)] transition-colors disabled:opacity-30"
       style={{ color }}
       title={label}
     >

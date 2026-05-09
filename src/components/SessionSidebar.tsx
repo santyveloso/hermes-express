@@ -7,7 +7,7 @@ import {
 } from 'lucide-react'
 import QuickNotesContainer from './QuickNotesContainer'
 
-export type ViewType = 'chat' | 'vault' | 'dashboard' | 'tasks' | 'agents' | 'swarm' | 'cron' | 'settings'
+export type ViewType = 'chat' | 'vault' | 'dashboard' | 'tasks' | 'agents' | 'swarm' | 'cron' | 'settings' | 'archive'
 
 interface SessionSidebarProps {
   activeView: ViewType
@@ -125,7 +125,7 @@ export default function SessionSidebar({ activeView, onViewChange, onSendToChat,
       <div className="flex-1 overflow-y-auto p-2 space-y-0.5">
         <div className="flex items-center justify-between px-2 pt-2 pb-1">
           <p className="text-[11px] font-medium text-[var(--text-muted)] uppercase tracking-wider font-mono">
-            {searchResults !== null ? `Search (${searchResults.length})` : 'Sessions'}
+            {searchResults !== null ? `Search (${searchResults.length})` : sessions.length === 0 && folders.length > 0 ? 'Folders' : 'Sessions'}
           </p>
           {searchResults === null && (
             <button onClick={handleCreateFolder} className="p-1 rounded-md text-[var(--text-muted)] hover:text-[var(--accent)] hover:bg-[var(--bg-hover)]" title="New folder">
@@ -153,7 +153,7 @@ export default function SessionSidebar({ activeView, onViewChange, onSendToChat,
               </button>
             ))
           )
-        ) : sessions.length === 0 ? (
+        ) : sessions.length === 0 && folders.length === 0 ? (
           <p className="text-xs text-[var(--text-muted)] px-2 py-4 text-center">No sessions yet.<br />Start a new chat!</p>
         ) : (
           <SessionFolderList
@@ -257,7 +257,7 @@ function SessionFolderList({ sessions, folders, activeSessionId, activeView, edi
           <button onClick={() => renameFolder(folder)} className="opacity-0 group-hover:opacity-100 hover:text-[var(--accent)] p-0.5" title="Rename folder"><Pencil className="w-3 h-3" /></button>
           <button onClick={() => deleteFolder(folder)} className="opacity-0 group-hover:opacity-100 hover:text-[var(--danger)] p-0.5" title="Delete folder"><Trash2 className="w-3 h-3" /></button>
         </div>
-        {!folder.collapsed && <div className="pl-3 space-y-0.5">{items.map(sessionRow)}</div>}
+        {!folder.collapsed && <div className="pl-3 space-y-0.5">{items.length > 0 ? items.map(sessionRow) : <p className="text-[10px] text-[var(--text-muted)] italic px-2 py-1">Empty folder</p>}</div>}
       </div>
     })}
     {looseSessions.length > 0 && (

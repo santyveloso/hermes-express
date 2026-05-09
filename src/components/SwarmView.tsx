@@ -2,7 +2,7 @@ import { useState, useRef, useEffect } from 'react'
 import { useSwarmStore } from '../stores/swarmStore'
 import { useAgentsStore } from '../stores/agentsStore'
 import { type SwarmPattern } from '../types/multiagent'
-import { startSwarm, getSwarmStatus, type SwarmSession as BridgeSession } from '../lib/bridge'
+import { startSwarm, getSwarmStatus, interveneSwarm, type SwarmSession as BridgeSession } from '../lib/bridge'
 import { motion, AnimatePresence } from 'motion/react'
 import { Send, Square, Loader2, MessageCircle, ChevronRight, Zap, CheckCircle } from 'lucide-react'
 
@@ -67,9 +67,12 @@ export default function SwarmView() {
     setLoading(false)
   }
 
-  const handleIntervene = () => {
+  const handleIntervene = async () => {
     if (!interventionText.trim() || !bridgeSession) return
-    // TODO: bridge doesn't support mid-swarm intervention yet
+    const ok = await interveneSwarm(swarmId!, interventionText.trim())
+    if (ok) {
+      useSwarmStore.getState().intervene(interventionText.trim())
+    }
     setInterventionText('')
   }
 

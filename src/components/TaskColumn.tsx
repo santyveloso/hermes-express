@@ -9,7 +9,7 @@ interface ColumnDef {
   color: string
 }
 
-export default function TaskColumn({ column, tasks, onEdit, onDelete }: { column: ColumnDef; tasks: Task[]; onEdit?: (task: Task) => void; onDelete?: (task: Task) => void }) {
+export default function TaskColumn({ column, tasks, onEdit, onDelete, onRun, onArchive, onStop, onClick }: { column: ColumnDef; tasks: Task[]; onEdit?: (task: Task) => void; onDelete?: (task: Task) => void; onRun?: (task: Task) => void; onArchive?: (task: Task) => void; onStop?: (task: Task) => void; onClick?: (task: Task) => void }) {
   const { setNodeRef, isOver } = useDroppable({ id: column.id })
 
   return (
@@ -39,7 +39,7 @@ export default function TaskColumn({ column, tasks, onEdit, onDelete }: { column
             </div>
           )}
           {tasks.map((task) => (
-            <TaskCard key={task.id} task={task} onEdit={onEdit} onDelete={onDelete} />
+            <TaskCard key={task.id} task={task} onEdit={onEdit} onDelete={onDelete} onRun={onRun} onArchive={onArchive} onStop={onStop} onClick={onClick} />
           ))}
         </SortableContext>
       </div>

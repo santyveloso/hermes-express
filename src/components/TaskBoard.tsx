@@ -6,16 +6,25 @@ import { COLUMNS, type Task, type TaskStatus } from '../types/multiagent'
 import TaskColumn from './TaskColumn'
 import TaskCard from './TaskCard'
 import TaskForm from './TaskForm'
-import { Plus, Search } from 'lucide-react'
+import TaskDetailPanel from './TaskDetailPanel'
+import { startTaskExecution } from '../lib/bridge'
+import { Plus, Search, Archive } from 'lucide-react'
 import { useToastStore } from '../stores/toastStore'
+import { useNotificationStore } from '../stores/notificationStore'
 
-export default function TaskBoard() {
-  const { tasks, moveTask, createTask, updateTask, deleteTask, fetchFromBridge } = useTasksStore()
-  const { getAgentsByProfile, updateAgentStatus, updateAgentTask } = useAgentsStore()
+interface TaskBoardProps {
+  onNavigate?: (view: 'archive') => void
+}
+
+export default function TaskBoard({ onNavigate }: TaskBoardProps) {
+  const { tasks, loading, error, moveTask, createTask, updateTask, deleteTask, archiveTask, stopTask, fetchFromBridge, triggerAnim } = useTasksStore()
+  const { agents, getAgentsByProfile, updateAgentStatus, updateAgentTask } = useAgentsStore()
   const addToast = useToastStore(s => s.addToast)
+  const addNotification = useNotificationStore(s => s.addNotification)
   const [activeTask, setActiveTask] = useState<Task | null>(null)
   const [showForm, setShowForm] = useState(false)
   const [editingTask, setEditingTask] = useState<Task | null>(null)
+  const [detailTask, setDetailTask] = useState<Task | null>(null)
   const [filterStatus, setFilterStatus] = useState<TaskStatus | 'all'>('all')
   const [searchQuery, setSearchQuery] = useState('')
 
@@ -31,6 +40,16 @@ export default function TaskBoard() {
   useEffect(() => {
     fetchFromBridge()
   }, [fetchFromBridge])
+
+  // While work is active, keep the board synced with bridge completion so cards
+  // move out of In Progress as soon as the background runs finish.
+  useEffect(() => {
+    if (!tasks.some(t => t.status === 'in_progress')) return
+    const id = window.setInterval(() => {
+      fetchFromBridge()
+    }, 5000)
+    return () => window.clearInterval(id)
+  }, [tasks, fetchFromBridge])
 
   // Sync agent status when tasks change status
   const syncAgentAssignment = useCallback((taskId: string, newStatus: TaskStatus, assignee?: string) => {
@@ -52,6 +71,55 @@ export default function TaskBoard() {
     useSensor(PointerSensor, { activationConstraint: { distance: 5 } })
   )
 
+  const nextStatus = (status: TaskStatus): TaskStatus | null => {
+    if (status === 'todo') return 'ready'
+    if (status === 'ready') return 'in_progress'
+    if (status === 'review') return 'done'
+    return null
+  }
+
+  const statusLabel = (status: TaskStatus) => COLUMNS.find(c => c.id === status)?.title || status.replace('_', ' ')
+
+  const assignedProfiles = (task: Task) => (
+    task.assignee_profiles && task.assignee_profiles.length > 0
+      ? task.assignee_profiles
+      : task.assignee_profile
+      ? [task.assignee_profile]
+      : []
+  )
+
+  const runAssignedAgents = async (task: Task) => {
+    const profiles = assignedProfiles(task)
+    if (profiles.length === 0) {
+      addToast('Moved to In Progress — no agents assigned', 'info')
+      return
+    }
+    const prompt = task.description
+      ? `Task: ${task.title}\n\nDescription: ${task.description}\n\nWork on this task and report back when done.`
+      : `Task: ${task.title}\n\nWork on this task and report back when done.`
+    const models = Object.fromEntries(
+      profiles.map(profile => [profile, agents.find(a => a.profile === profile)?.model || profile])
+    )
+    const res = await startTaskExecution(task.id, profiles, prompt, models)
+    if (res.ok) {
+      addNotification({ title: 'Agents started', message: `${profiles.join(', ')} → ${task.title}`, type: 'info' })
+    } else {
+      addToast(res.error || 'Failed to start agents', 'error')
+    }
+  }
+
+  const handleAdvanceTask = async (task: Task) => {
+    const targetStatus = nextStatus(task.status)
+    if (!targetStatus) return
+    await moveTask(task.id, targetStatus)
+    syncAgentAssignment(task.id, targetStatus, task.assignee_profile)
+    triggerAnim(task.id)
+    addToast(`Moved to ${statusLabel(targetStatus)}`, 'success')
+    if (targetStatus === 'in_progress') {
+      void runAssignedAgents(task)
+    }
+  }
+
   const handleDragStart = (event: any) => {
     const task = tasks.find(t => t.id === event.active.id)
     if (task) setActiveTask(task)
@@ -62,11 +130,22 @@ export default function TaskBoard() {
     const { active, over } = event
     if (!over) return
     const taskId = String(active.id)
-    const targetCol = String(over.data?.current?.column || over.id)
-    if (targetCol && taskId !== targetCol) {
+    const overId = String(over.id)
+    const overColumnId = String(over.data?.current?.column || overId)
+
+    // Check if dropped on a column directly
+    const isOverColumn = COLUMNS.some(c => c.id === overId)
+    const targetCol = isOverColumn ? overId : overColumnId
+
+    if (COLUMNS.some(c => c.id === targetCol) && taskId !== targetCol) {
       const task = tasks.find(t => t.id === taskId)
-      moveTask(taskId, targetCol as TaskStatus)
-      syncAgentAssignment(taskId, targetCol as TaskStatus, task?.assignee_profile)
+      const taskStatus = task?.status
+      // Dropped on a different column — move it
+      if (taskStatus !== targetCol) {
+        moveTask(taskId, targetCol as TaskStatus)
+        syncAgentAssignment(taskId, targetCol as TaskStatus, task?.assignee_profile)
+      }
+      // If same column, the @dnd-kit sortable handles the visual reorder internally
     }
   }
 
@@ -106,29 +185,74 @@ export default function TaskBoard() {
             className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[var(--accent)] text-white text-xs font-medium hover:bg-[var(--accent-hover)] transition-colors">
             <Plus className="w-3 h-3" /> Add Task
           </button>
+          {onNavigate && (
+            <button onClick={() => onNavigate('archive')}
+              className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[var(--border)] text-[var(--text-muted)] text-xs hover:text-[var(--text-secondary)] hover:border-[var(--accent)]/30 transition-colors">
+              <Archive className="w-3 h-3" /> Archive
+            </button>
+          )}
         </div>
       </div>
 
-      <DndContext sensors={sensors} onDragStart={handleDragStart} onDragEnd={handleDragEnd}>
-        <div className="flex-1 overflow-x-auto flex gap-3 p-3">
-          {COLUMNS.map((col) => {
-            const colTasks = filteredTasks
-              .filter(t => t.status === col.id)
-              .sort((a, b) => a.order - b.order)
+      {/* Error banner */}
+      {error && (
+        <div className="flex items-center gap-2 px-4 py-1.5 bg-[var(--danger)]/10 border-b border-[var(--danger)]/20 shrink-0">
+          <span className="text-[11px] text-[var(--danger)] flex-1">{error}</span>
+          <button onClick={() => fetchFromBridge()}
+            className="text-[11px] font-medium text-[var(--danger)] hover:underline shrink-0">
+            Retry
+          </button>
+        </div>
+      )}
+
+      {/* Loading state */}
+      {loading ? (
+        <div className="flex-1 flex items-center justify-center">
+          <div className="flex flex-col items-center gap-2">
+            <div className="w-5 h-5 border-2 border-[var(--accent)] border-t-transparent rounded-full animate-spin" />
+            <span className="text-[11px] text-[var(--text-muted)]">Loading tasks...</span>
+          </div>
+        </div>
+      ) : (
+        <DndContext sensors={sensors} onDragStart={handleDragStart} onDragEnd={handleDragEnd}>
+          <div className="flex-1 overflow-x-auto flex gap-3 p-3">
+            {COLUMNS.map((col) => {
+              const colTasks = filteredTasks
+                .filter(t => t.status === col.id)
+                .sort((a, b) => a.order - b.order)
             return <TaskColumn key={col.id} column={col} tasks={colTasks}
               onEdit={setEditingTask}
+              onClick={(task) => setDetailTask(task)}
+              onRun={handleAdvanceTask}
               onDelete={(task) => {
-                if (window.confirm(`Delete "${task.title}"?`)) {
-                  deleteTask(task.id)
-                  addToast('Task archived', 'success')
+                  if (window.confirm(`Delete "${task.title}"?`)) {
+                    deleteTask(task.id)
+                    addToast('Task archived', 'success')
+                  }
+                }}
+              onArchive={async (task) => {
+                const ok = await archiveTask(task.id)
+                if (ok) {
+                  addToast(`Archived: ${task.title}`, 'success')
+                } else {
+                  addToast('Archive failed', 'error')
+                }
+              }}
+              onStop={async (task) => {
+                const ok = await stopTask(task.id)
+                if (ok) {
+                  addToast(`Stopped: ${task.title} — moved to Ready`, 'success')
+                } else {
+                  addToast('Stop failed', 'error')
                 }
               }} />
-          })}
-        </div>
-        <DragOverlay>
-          {activeTask ? <div className="opacity-80"><TaskCard task={activeTask} isDragging /></div> : null}
-        </DragOverlay>
-      </DndContext>
+            })}
+          </div>
+          <DragOverlay>
+            {activeTask ? <div className="opacity-80"><TaskCard task={activeTask} isDragging /></div> : null}
+          </DragOverlay>
+        </DndContext>
+      )}
 
       {showForm && (
         <TaskForm
@@ -158,6 +282,13 @@ export default function TaskBoard() {
             setEditingTask(null)
           }}
           onClose={() => setEditingTask(null)}
+        />
+      )}
+
+      {detailTask && (
+        <TaskDetailPanel
+          task={detailTask}
+          onClose={() => setDetailTask(null)}
         />
       )}
     </div>

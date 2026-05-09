@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import type { ViewType } from './SessionSidebar'
 import { useChatStore } from '../stores/chatStore'
+import { useNotificationStore } from '../stores/notificationStore'
 
 interface TopBarProps {
   activeView: ViewType
@@ -19,6 +20,7 @@ export default function TopBar({ activeView, viewTitle, connected, theme, onCycl
   const [showHistory, setShowHistory] = useState(false)
   const sessions = useChatStore(s => s.sessions)
   const setActiveSession = useChatStore(s => s.setActiveSession)
+  const { notifications, unreadCount, markRead, markAllRead, dismiss } = useNotificationStore()
 
   const themeIcons: Record<string, string> = {
     dark: 'dark_mode',
@@ -61,20 +63,51 @@ export default function TopBar({ activeView, viewTitle, connected, theme, onCycl
             title="Notifications"
           >
             <span className="material-symbols-outlined text-lg">notifications</span>
-            <span className="absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full bg-[var(--theme-danger)]" />
+            {unreadCount > 0 && (
+              <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-[var(--theme-danger)]" />
+            )}
           </button>
 
           {showNotifications && (
             <>
               <div className="fixed inset-0 z-40" onClick={() => setShowNotifications(false)} />
-              <div className="absolute right-0 top-10 z-50 glass-panel rounded-xl py-3 min-w-[220px] shadow-xl border border-[var(--theme-glass-border)]">
-                <div className="px-3 pb-2 border-b border-[var(--theme-glass-border)]">
+              <div className="absolute right-0 top-10 z-50 glass-panel rounded-xl py-3 min-w-[280px] max-h-[400px] overflow-y-auto shadow-xl border border-[var(--theme-glass-border)]">
+                <div className="flex items-center justify-between px-3 pb-2 border-b border-[var(--theme-glass-border)]">
                   <span className="text-xs font-semibold text-[var(--theme-text)]">Notifications</span>
+                  {unreadCount > 0 && (
+                    <button onClick={markAllRead} className="text-[10px] text-[var(--theme-accent)] hover:underline">
+                      Mark all read
+                    </button>
+                  )}
                 </div>
-                <div className="px-3 py-6 text-center">
-                  <span className="material-symbols-outlined text-2xl text-[var(--theme-muted)] block mb-2">notifications_off</span>
-                  <p className="text-xs text-[var(--theme-muted)]">No new notifications</p>
-                </div>
+                {notifications.length === 0 ? (
+                  <div className="px-3 py-6 text-center">
+                    <span className="material-symbols-outlined text-2xl text-[var(--theme-muted)] block mb-2">notifications_off</span>
+                    <p className="text-xs text-[var(--theme-muted)]">No notifications</p>
+                  </div>
+                ) : (
+                  <div className="py-1 space-y-0.5">
+                    {notifications.slice(0, 20).map((n) => (
+                      <div key={n.id}
+                        className={`px-3 py-2 mx-1 rounded-lg transition-colors cursor-pointer ${
+                          n.read ? 'opacity-60' : 'bg-[var(--theme-accent)]/5'
+                        } hover:bg-[var(--theme-accent)]/10`}
+                        onClick={() => markRead(n.id)}>
+                        <div className="flex items-start justify-between gap-2">
+                          <span className="text-xs font-medium text-[var(--theme-text)]">{n.title}</span>
+                          <button onClick={(e) => { e.stopPropagation(); dismiss(n.id) }}
+                            className="text-[var(--theme-muted)] hover:text-[var(--theme-danger)] shrink-0">
+                            <span className="material-symbols-outlined text-sm">close</span>
+                          </button>
+                        </div>
+                        <p className="text-[10px] text-[var(--theme-muted)] mt-0.5 line-clamp-2">{n.message}</p>
+                        <span className="text-[9px] text-[var(--theme-muted)] mt-1 block font-mono">
+                          {new Date(n.created_at).toLocaleTimeString()}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
             </>
           )}

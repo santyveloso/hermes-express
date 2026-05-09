@@ -24,6 +24,30 @@ export default function ChatInput() {
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
 
+  // Persist draft across page reloads (per-session storage)
+  const draftKey = activeSessionId ? `chat-draft-${activeSessionId}` : null
+  useEffect(() => {
+    if (draftKey) {
+      try {
+        const saved = localStorage.getItem(draftKey)
+        if (saved) setInput(saved)
+      } catch {}
+    }
+  }, [draftKey])
+
+  // Save draft on every change (debounced via the onChange handler)
+  const saveDraft = useCallback((text: string) => {
+    if (draftKey) {
+      try { localStorage.setItem(draftKey, text) } catch {}
+    }
+  }, [draftKey])
+
+  const clearDraft = useCallback(() => {
+    if (draftKey) {
+      try { localStorage.removeItem(draftKey) } catch {}
+    }
+  }, [draftKey])
+
   // Recording state
   const [isRecording, setIsRecording] = useState(false)
   const [isTranscribing, setIsTranscribing] = useState(false)
@@ -49,6 +73,7 @@ export default function ChatInput() {
       send(text)
     }
     setInput('')
+    clearDraft()
     setPendingFiles([])
     if (textareaRef.current) textareaRef.current.style.height = 'auto'
   }
@@ -308,7 +333,9 @@ export default function ChatInput() {
             ref={textareaRef}
             value={input}
             onChange={(e) => {
-              setInput(e.target.value)
+              const val = e.target.value
+              setInput(val)
+              saveDraft(val)
               autoResize(e.target)
             }}
             onKeyDown={handleKeyDown}

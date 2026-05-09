@@ -59,6 +59,14 @@ export default function AgentPool() {
     fetchModelCatalog().then(setCatalog).catch(() => setCatalog(EMPTY_CATALOG))
   }, [fetchFromBridge])
 
+  // Poll for real-time status every 5 seconds
+  useEffect(() => {
+    const poll = setInterval(() => {
+      fetchFromBridge()
+    }, 5000)
+    return () => clearInterval(poll)
+  }, [fetchFromBridge])
+
   useEffect(() => {
     if (!selectedProfile) return
     let cancelled = false
@@ -289,7 +297,7 @@ export default function AgentPool() {
                 ) : (
                   <ActionBtn icon={Skull} label="Kill" color="var(--theme-danger)" onClick={() => setConfirmKill(agent.id)} />
                 )}
-                <ActionBtn icon={Settings} label="Config" color="var(--theme-muted)" onClick={() => {}} />
+                <ActionBtn icon={Settings} label="Config" color="var(--theme-muted)" onClick={() => setEditingAgentModel(agent.id)} />
               </div>
             </motion.div>
           )

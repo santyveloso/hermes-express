@@ -15,12 +15,16 @@ function headers(): Record<string, string> {
 export interface BridgeTask {
   id: string
   title: string
-  description?: string
+  body?: string          // Hermes kanban uses 'body', not 'description'
+  description?: string   // Frontend fallback
   status: string
-  assignee_profile?: string
-  priority?: string
-  created_at?: string
-  updated_at?: string
+  assignee?: string      // Kanban JSON field name
+  assignee_profile?: string  // Frontend field name
+  assignee_profiles?: string  // Comma-separated multi-agent field
+  task_number?: number        // Sequential #1, #2, etc.
+  priority?: number      // Kanban uses integer (0-2)
+  created_at?: number    // Unix timestamp in seconds
+  updated_at?: number    // Unix timestamp in seconds
 }
 
 export interface BridgeAgent {
@@ -29,7 +33,10 @@ export interface BridgeAgent {
   name: string
   model: string
   status: string
+  pid?: number
+  uptime_seconds?: number
   tools_enabled: string[]
+  can_start?: boolean
 }
 
 export async function fetchTasks(): Promise<BridgeTask[]> {
@@ -41,12 +48,17 @@ export async function fetchTasks(): Promise<BridgeTask[]> {
   } catch { return [] }
 }
 
-export async function createTask(title: string, assignee?: string): Promise<string | null> {
+export async function createTask(title: string, assignee?: string, description?: string, assigneeProfiles?: string[], status?: string): Promise<string | null> {
   try {
+    const reqBody: Record<string, string> = { title }
+    if (assignee) reqBody.assignee_profile = assignee
+    if (description) reqBody.description = description
+    if (assigneeProfiles && assigneeProfiles.length > 0) reqBody.assignee_profiles = assigneeProfiles.join(',')
+    if (status) reqBody.status = status
     const res = await fetch(`${BRIDGE_BASE}/v1/tasks`, {
       method: 'POST',
       headers: headers(),
-      body: JSON.stringify({ title, assignee_profile: assignee }),
+      body: JSON.stringify(reqBody),
     })
     if (!res.ok) return null
     const data = await res.json()
@@ -65,12 +77,19 @@ export async function completeTask(taskId: string): Promise<boolean> {
   } catch { return false }
 }
 
-export async function updateTaskBridge(taskId: string, updates: { title?: string; assignee_profile?: string }): Promise<boolean> {
+export async function updateTaskBridge(taskId: string, updates: { title?: string; assignee_profile?: string; status?: string }): Promise<boolean> {
   try {
+    // The kanban CLI only supports updating assignee (kanban assign) and marking done (kanban complete).
+    // Title changes aren't supported server-side — only the store is updated locally.
+    // Status changes (non-done) are persisted as display_status in bridge SQLite.
+    const body: Record<string, string> = {}
+    if ('assignee_profile' in updates) body['assignee_profile'] = updates.assignee_profile ?? ''
+    if ('status' in updates && updates.status) body['status'] = updates.status
+    if (Object.keys(body).length === 0) return true
     const res = await fetch(`${BRIDGE_BASE}/v1/tasks/${taskId}`, {
       method: 'PATCH',
       headers: headers(),
-      body: JSON.stringify(updates),
+      body: JSON.stringify(body),
     })
     return res.ok
   } catch { return false }
@@ -93,6 +112,33 @@ export async function fetchAgents(): Promise<BridgeAgent[]> {
     const data = await res.json()
     return data.agents || []
   } catch { return [] }
+}
+
+export type AgentAction = 'start' | 'stop' | 'freeze' | 'unfreeze' | 'reset' | 'kill'
+
+export interface AgentActionResult {
+  ok: boolean
+  profile: string
+  status: string
+  pid?: number
+  error?: string
+  note?: string
+}
+
+export async function agentAction(profile: string, action: AgentAction): Promise<AgentActionResult> {
+  try {
+    const res = await fetch(`${BRIDGE_BASE}/v1/agents/${encodeURIComponent(profile)}/${action}`, {
+      method: 'POST',
+      headers: headers(),
+    })
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({ error: `HTTP ${res.status}` }))
+      return { ok: false, profile, status: 'error', error: err.error || `HTTP ${res.status}` }
+    }
+    return await res.json()
+  } catch (e) {
+    return { ok: false, profile, status: 'error', error: String(e) }
+  }
 }
 
 export async function fetchBridgeStatus(): Promise<{ agents: BridgeAgent[]; task_count: number; agent_count: number }> {
@@ -197,6 +243,25 @@ export interface SwarmSession {
   created_at: string
 }
 
+export interface MissionResult {
+  ok: boolean
+  mission_id: string
+  run: { id: string; status: string; output?: string }
+  status: string
+  error?: string
+}
+
+export async function createMission(goal: string): Promise<MissionResult | null> {
+  try {
+    const res = await fetch(`${BRIDGE_BASE}/v1/missions`, {
+      method: 'POST', headers: headers(),
+      body: JSON.stringify({ goal }),
+    })
+    if (!res.ok) return null
+    return await res.json()
+  } catch { return null }
+}
+
 export async function startSwarm(config: SwarmConfig): Promise<{ swarm_id: string } | null> {
   try {
     const res = await fetch(`${BRIDGE_BASE}/v1/swarm`, {
@@ -206,6 +271,151 @@ export async function startSwarm(config: SwarmConfig): Promise<{ swarm_id: strin
     if (!res.ok) return null
     return await res.json()
   } catch { return null }
+}
+
+export async function interveneSwarm(swarmId: string, message: string): Promise<boolean> {
+  try {
+    const res = await fetch(`${BRIDGE_BASE}/v1/swarm/${swarmId}/intervene`, {
+      method: 'POST', headers: headers(),
+      body: JSON.stringify({ message }),
+    })
+    return res.ok
+  } catch { return false }
+}
+
+// ── Task results / archive ────────────────────────────────
+
+export interface TaskResult {
+  task_id: string
+  task_number: number
+  title: string
+  summary: string
+  files_changed: { path: string; additions?: number; deletions?: number }[]
+  changelog: string
+  agent_outputs: { agent: string; output?: string; error?: string }[]
+  archived: number
+  archived_at?: string
+  created_at: string
+  updated_at: string
+}
+
+export interface ArchiveList {
+  items: TaskResult[]
+  total: number
+  page: number
+  limit: number
+}
+
+export interface TaskRunEvent {
+  id: string
+  app_run_id: string
+  event_type: string
+  payload_json: string
+  created_at: string
+}
+
+export interface TaskRun {
+  id: string
+  task_id: string
+  session_id: string
+  gateway_run_id?: string | null
+  status: string
+  model?: string
+  input: string
+  output?: string | null
+  error?: string | null
+  created_at: string
+  updated_at: string
+  events: TaskRunEvent[]
+}
+
+export async function startTaskExecution(taskId: string, profiles: string[], prompt: string, models?: Record<string, string>): Promise<{ ok: boolean; runs: { profile: string; model?: string; run_id?: string; status: string; error?: string }[]; error?: string }> {
+  try {
+    const res = await fetch(`${BRIDGE_BASE}/v1/tasks/execute`, {
+      method: 'POST',
+      headers: headers(),
+      body: JSON.stringify({ task_id: taskId, profiles, prompt, models }),
+    })
+    const data = await res.json().catch(() => ({}))
+    return { ok: res.ok && data.ok !== false, runs: data.runs || [], error: data.error }
+  } catch (e) {
+    return { ok: false, runs: [], error: String(e) }
+  }
+}
+
+export interface StopTaskResult {
+  ok: boolean
+  task_id: string
+  stopped: { run_id: string; gateway_run_id?: string; status: string }[]
+  count: number
+}
+
+export async function stopTask(taskId: string): Promise<StopTaskResult> {
+  try {
+    const res = await fetch(`${BRIDGE_BASE}/v1/tasks/${encodeURIComponent(taskId)}/stop`, {
+      method: 'POST',
+      headers: headers(),
+    })
+    const data = await res.json().catch(() => ({}))
+    return { ok: res.ok && data.ok === true, task_id: taskId, stopped: data.stopped || [], count: data.count || 0 }
+  } catch (e) {
+    return { ok: false, task_id: taskId, stopped: [], count: 0 }
+  }
+}
+
+export async function fetchTaskRuns(taskId: string): Promise<TaskRun[]> {
+  try {
+    const res = await fetch(`${BRIDGE_BASE}/v1/tasks/${encodeURIComponent(taskId)}/runs`, { headers: headers() })
+    if (!res.ok) return []
+    const data = await res.json()
+    return Array.isArray(data.runs) ? data.runs : []
+  } catch { return [] }
+}
+
+export async function fetchTaskResult(taskId: string): Promise<TaskResult | null> {
+  try {
+    const res = await fetch(`${BRIDGE_BASE}/v1/tasks/${encodeURIComponent(taskId)}/result`, { headers: headers() })
+    if (!res.ok) return null
+    return await res.json()
+  } catch { return null }
+}
+
+export async function postTaskResult(taskId: string, data: { summary?: string; files_changed?: any[]; changelog?: string; agent_outputs?: any[] }): Promise<boolean> {
+  try {
+    const res = await fetch(`${BRIDGE_BASE}/v1/tasks/${encodeURIComponent(taskId)}/result`, {
+      method: 'POST', headers: headers(),
+      body: JSON.stringify(data),
+    })
+    return res.ok
+  } catch { return false }
+}
+
+export async function archiveTask(taskId: string): Promise<boolean> {
+  try {
+    const res = await fetch(`${BRIDGE_BASE}/v1/tasks/${encodeURIComponent(taskId)}/archive`, {
+      method: 'POST', headers: headers(),
+    })
+    return res.ok
+  } catch { return false }
+}
+
+export async function fetchArchiveList(page = 1, limit = 20, search = ''): Promise<ArchiveList> {
+  try {
+    const params = new URLSearchParams({ page: String(page), limit: String(limit) })
+    if (search) params.set('search', search)
+    const res = await fetch(`${BRIDGE_BASE}/v1/tasks/archive?${params}`, { headers: headers() })
+    if (!res.ok) return { items: [], total: 0, page, limit }
+    return await res.json()
+  } catch { return { items: [], total: 0, page, limit } }
+}
+
+export async function deleteArchiveTask(taskId: string): Promise<boolean> {
+  try {
+    const res = await fetch(`${BRIDGE_BASE}/v1/tasks/archive/${encodeURIComponent(taskId)}`, {
+      method: 'DELETE', headers: headers(),
+    })
+    return res.ok
+  } catch { return false }
 }
 
 export async function getSwarmStatus(swarmId: string): Promise<SwarmSession | null> {

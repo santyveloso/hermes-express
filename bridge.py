@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """Hermes Express Bridge — companion API for the Hermes Express App."""
-import json, os, subprocess, sys, threading, time, uuid, re, tempfile, sqlite3
+import json, os, signal, subprocess, sys, threading, time, uuid, re, tempfile, sqlite3
 import yaml
-from concurrent.futures import ThreadPoolExecutor, as_completed
 from http.server import HTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlparse, parse_qs
 from urllib import request, error
 
+from concurrent.futures import ThreadPoolExecutor, as_completed
 # Local Whisper (faster-whisper) — lazy-loaded singleton
 _whisper_model = None
 _whisper_model_name = None
@@ -42,9 +42,15 @@ load_local_env()
 API_KEY = os.environ.get("VITE_HERMES_API_KEY") or os.environ.get("API_SERVER_KEY", "")
 GATEWAY_BASE = os.environ.get("HERMES_GATEWAY_BASE", "http://127.0.0.1:8642")
 DB_PATH = os.environ.get("HERMES_EXPRESS_DB") or os.path.expanduser("~/hermes-data/hermes-express.db")
-_db_lock = threading.Lock()
+KANBAN_DB_PATH = os.path.expanduser("~/hermes-data/kanban.db")
+# Re-entrant because some handlers call DB helpers (for example next_task_number())
+# while already holding the app DB lock. A plain Lock deadlocked /v1/tasks and
+# then blocked the single-threaded HTTP server for every other endpoint.
+_db_lock = threading.RLock()
 _swarm_sessions = {}
 _swarm_lock = threading.Lock()
+_agent_processes = {}  # {profile: {"pid": int, "started_at": str, "model": str, "status": str}}
+_agent_lock = threading.Lock()
 
 MODEL_PROVIDER_META = {
     "compat": {
@@ -184,7 +190,37 @@ def init_db():
             payload_json TEXT NOT NULL DEFAULT '{}',
             created_at TEXT NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS task_sequence (id INTEGER PRIMARY KEY AUTOINCREMENT);
+        CREATE TABLE IF NOT EXISTS task_results (
+            task_id TEXT PRIMARY KEY,
+            task_number INTEGER NOT NULL,
+            title TEXT NOT NULL,
+            summary TEXT DEFAULT '',
+            files_changed TEXT DEFAULT '[]',
+            changelog TEXT DEFAULT '',
+            agent_outputs TEXT DEFAULT '[]',
+            archived INTEGER DEFAULT 0,
+            archived_at TEXT,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );
         """)
+    # Migration: add task_id column if it doesn't exist
+    try:
+        conn.execute("ALTER TABLE app_runs ADD COLUMN task_id TEXT")
+    except Exception:
+        pass
+    # Migration: add hidden column to sessions
+    try:
+        conn.execute("ALTER TABLE sessions ADD COLUMN hidden INTEGER DEFAULT 0")
+    except Exception:
+        pass
+    # Migration: add display_status column to task_results for frontend column tracking
+    try:
+        conn.execute("ALTER TABLE task_results ADD COLUMN display_status TEXT")
+    except Exception:
+        pass
+    conn.execute("PRAGMA journal_mode=WAL;")
 
 
 def now_iso():
@@ -197,7 +233,7 @@ def rowdict(row):
 
 def list_app_sessions():
     with _db_lock, db() as conn:
-        rows = conn.execute("SELECT id,title,created_at,updated_at,model,folder_id as folderId,message_count FROM sessions ORDER BY updated_at DESC").fetchall()
+        rows = conn.execute("SELECT id,title,created_at,updated_at,model,folder_id as folderId,message_count FROM sessions WHERE hidden=0 OR hidden IS NULL ORDER BY updated_at DESC").fetchall()
         return [dict(r) for r in rows]
 
 
@@ -278,10 +314,10 @@ def upsert_session(sess):
     updated = sess.get("updated_at") or ts
     title = sess.get("title") or f"Chat {time.strftime('%H:%M:%S')}"
     with _db_lock, db() as conn:
-        conn.execute("""INSERT INTO sessions(id,title,created_at,updated_at,model,folder_id,message_count)
-                      VALUES(?,?,?,?,?,?,COALESCE(?,0))
-                      ON CONFLICT(id) DO UPDATE SET title=excluded.title, updated_at=excluded.updated_at, model=excluded.model, folder_id=excluded.folder_id""",
-                     (sid, title, created, updated, sess.get("model"), sess.get("folderId"), sess.get("message_count")))
+        conn.execute("""INSERT INTO sessions(id,title,created_at,updated_at,model,folder_id,message_count,hidden)
+                      VALUES(?,?,?,?,?,?,COALESCE(?,0),COALESCE(?,0))
+                      ON CONFLICT(id) DO UPDATE SET title=excluded.title, updated_at=excluded.updated_at, model=excluded.model, folder_id=excluded.folder_id, hidden=excluded.hidden""",
+                     (sid, title, created, updated, sess.get("model"), sess.get("folderId"), sess.get("message_count"), sess.get("hidden", 0)))
     return {"id": sid, "title": title, "created_at": created, "updated_at": updated, "model": sess.get("model"), "folderId": sess.get("folderId"), "message_count": sess.get("message_count", 0)}
 
 
@@ -331,17 +367,21 @@ def create_app_chat_run(body):
         raise ValueError("content required")
     model = body.get("model") or "hermes-agent"
     audio_data = body.get("audioData")
-    upsert_session({"id": session_id, "title": f"Chat {time.strftime('%H:%M:%S')}", "updated_at": ts, "model": model})
+    task_id = body.get("task_id") or ""
+    hidden = body.get("hidden", False)
+    upsert_session({"id": session_id, "title": f"Chat {time.strftime('%H:%M:%S')}", "updated_at": ts, "model": model, "hidden": 1 if hidden else 0})
     messages = get_session_messages(session_id)
     user_id = body.get("user_message_id") or f"msg_{uuid.uuid4().hex[:12]}"
     assistant_id = body.get("assistant_message_id") or f"stream_{uuid.uuid4().hex[:12]}"
     user_msg = {"id": user_id, "role": "user", "content": content, "created_at": ts, "audioData": audio_data}
-    assistant_msg = {"id": assistant_id, "role": "assistant", "content": "", "created_at": f"{ts}_999999"}
+    # Use ISO 8601 with microsecond offset for ordering (valid timestamp unlike _999999 hack)
+    assistant_ts = f"{ts.split('Z')[0]}.999Z" if 'Z' in ts else f"{ts}.999"
+    assistant_msg = {"id": assistant_id, "role": "assistant", "content": "", "created_at": assistant_ts}
     replace_session_messages(session_id, [*messages, user_msg, assistant_msg])
     run_id = f"app_run_{uuid.uuid4().hex[:12]}"
     with _db_lock, db() as conn:
-        conn.execute("""INSERT INTO app_runs(id,session_id,user_message_id,assistant_message_id,status,model,input,created_at,updated_at)
-                      VALUES(?,?,?,?,?,?,?,?,?)""", (run_id, session_id, user_id, assistant_id, "queued", model, content, ts, ts))
+        conn.execute("""INSERT INTO app_runs(id,session_id,user_message_id,assistant_message_id,status,model,input,task_id,created_at,updated_at)
+                      VALUES(?,?,?,?,?,?,?,?,?,?)""", (run_id, session_id, user_id, assistant_id, "queued", model, content, task_id, ts, ts))
     threading.Thread(target=app_run_worker, args=(run_id,), daemon=True).start()
     return get_app_run(run_id)
 
@@ -373,6 +413,175 @@ def get_run_events(app_run_id):
     with _db_lock, db() as conn:
         rows = conn.execute("SELECT * FROM app_run_events WHERE app_run_id=? ORDER BY rowid ASC", (app_run_id,)).fetchall()
         return [dict(r) for r in rows]
+
+
+def next_task_number(conn=None):
+    """Allocate the next stable task number.
+
+    When called from code that already has an app DB transaction open, pass that
+    connection in. Opening a second writer connection while the outer connection
+    holds pending writes makes SQLite return "database is locked".
+    """
+    if conn is not None:
+        conn.execute("INSERT INTO task_sequence(id) VALUES(NULL)")
+        return conn.execute("SELECT last_insert_rowid()").fetchone()[0]
+    with _db_lock, db() as conn:
+        conn.execute("INSERT INTO task_sequence(id) VALUES(NULL)")
+        return conn.execute("SELECT last_insert_rowid()").fetchone()[0]
+
+
+def upsert_task_result(task_id, task_number, title, summary="", files_changed=None, changelog="", agent_outputs=None, display_status=None):
+    ts = now_iso()
+    files = json.dumps(files_changed or [])
+    outputs = json.dumps(agent_outputs or [])
+    with _db_lock, db() as conn:
+        existing = conn.execute("SELECT task_id FROM task_results WHERE task_id=?", (task_id,)).fetchone()
+        if existing:
+            update_sql = "UPDATE task_results SET summary=?, files_changed=?, changelog=?, agent_outputs=?, updated_at=?"
+            params = [summary, files, changelog, outputs, ts]
+            if display_status is not None:
+                update_sql += ", display_status=?"
+                params.append(display_status)
+            update_sql += " WHERE task_id=?"
+            params.append(task_id)
+            conn.execute(update_sql, params)
+        else:
+            conn.execute("""INSERT INTO task_results(task_id,task_number,title,summary,files_changed,changelog,agent_outputs,display_status,created_at,updated_at)
+                          VALUES(?,?,?,?,?,?,?,?,?,?)""", (task_id, task_number, title, summary, files, changelog, outputs, display_status, ts, ts))
+
+
+def archive_task(task_id):
+    ts = now_iso()
+    with _db_lock, db() as conn:
+        conn.execute("UPDATE task_results SET archived=1, archived_at=? WHERE task_id=?", (ts, task_id))
+    # Also mark as archived in kanban.db so it doesn't reappear on reload
+    try:
+        kb = sqlite3.connect(KANBAN_DB_PATH, timeout=2)
+        kb.execute("UPDATE tasks SET status='archived' WHERE id=?", (task_id,))
+        kb.commit()
+        kb.close()
+    except Exception:
+        pass
+
+
+def unarchive_task(task_id):
+    with _db_lock, db() as conn:
+        conn.execute("UPDATE task_results SET archived=0, archived_at=NULL WHERE task_id=?")
+
+
+def get_task_result(task_id):
+    with _db_lock, db() as conn:
+        row = conn.execute("SELECT * FROM task_results WHERE task_id=?", (task_id,)).fetchone()
+        if not row: return None
+        r = dict(row)
+        r["files_changed"] = json.loads(r.get("files_changed") or "[]")
+        r["agent_outputs"] = json.loads(r.get("agent_outputs") or "[]")
+        return r
+
+
+def list_archived_tasks(page=1, limit=20, search=""):
+    with _db_lock, db() as conn:
+        where = "WHERE archived=1"
+        params = []
+        if search:
+            where += " AND (title LIKE ? OR task_id LIKE ?)"
+            params.extend([f"%{search}%", f"%{search}%"])
+        count_row = conn.execute(f"SELECT COUNT(*) FROM task_results {where}", params).fetchone()
+        total = count_row[0] if count_row else 0
+        offset = (page - 1) * limit
+        rows = conn.execute(f"SELECT * FROM task_results {where} ORDER BY archived_at DESC LIMIT ? OFFSET ?",
+                           params + [limit, offset]).fetchall()
+        items = []
+        for r in rows:
+            d = dict(r)
+            d["files_changed"] = json.loads(d.get("files_changed") or "[]")
+            d["agent_outputs"] = json.loads(d.get("agent_outputs") or "[]")
+            items.append(d)
+        return {"items": items, "total": total, "page": page, "limit": limit}
+
+
+def get_runs_by_task(task_id):
+    with _db_lock, db() as conn:
+        rows = conn.execute("SELECT * FROM app_runs WHERE task_id=? ORDER BY created_at ASC", (task_id,)).fetchall()
+        return [dict(r) for r in rows]
+
+
+def get_runs_with_events_by_task(task_id):
+    runs = get_runs_by_task(task_id)
+    for run in runs:
+        run["events"] = get_run_events(run["id"])
+    return runs
+
+
+TERMINAL_RUN_STATUSES = ("completed", "failed", "cancelled")
+
+
+def reconcile_task_display_status(task_id, current_status, conn=None):
+    """Return the best UI status for a task based on durable app_runs.
+
+    Bridge restarts can leave a task_result stuck as in_progress even though all
+    linked app_runs already finished. Reconcile on reads so the board reflects
+    actual completed work instead of showing a fake waiting/running state.
+    Interrupted/cancelled-only runs stay in their current display status (usually
+    Ready) so a restart doesn't turn an uncompleted task into Review.
+    """
+
+    def derive(c):
+        rows = c.execute("SELECT status, output FROM app_runs WHERE task_id=?", (task_id,)).fetchall()
+        if rows and all(r[0] in TERMINAL_RUN_STATUSES for r in rows):
+            has_completed_work = any(r[0] == "completed" or (r[1] or "").strip() for r in rows)
+            if not has_completed_work:
+                return current_status
+            if current_status != "review":
+                c.execute("UPDATE task_results SET display_status=?, updated_at=? WHERE task_id=?", ("review", now_iso(), task_id))
+            return "review"
+        return current_status
+
+    if conn is not None:
+        return derive(conn)
+    with _db_lock, db() as local_conn:
+        return derive(local_conn)
+
+
+def check_task_complete(task_id):
+    """Check if all runs for a task are complete, and if so, aggregate results."""
+    runs = get_runs_by_task(task_id)
+    if not runs:
+        return
+    all_done = all(r["status"] in TERMINAL_RUN_STATUSES for r in runs)
+    if not all_done:
+        return
+    # Aggregate outputs
+    outputs = []
+    for r in runs:
+        if r.get("output"):
+            outputs.append({"agent": r.get("model", "unknown"), "output": r["output"]})
+        if r.get("error"):
+            outputs.append({"agent": r.get("model", "unknown"), "error": r["error"]})
+    full_output = "\n\n---\n\n".join(
+        f"[{o.get('agent', 'agent')}]: {o.get('output') or o.get('error', '')}" for o in outputs
+    )
+    # Update task result and move the UI to Review. Do this on the same SQLite
+    # connection to avoid nested writer connections while the task completion
+    # transaction is still open.
+    with _db_lock, db() as conn:
+        result = conn.execute("SELECT * FROM task_results WHERE task_id=?", (task_id,)).fetchone()
+        if result:
+            existing = json.loads(result["agent_outputs"] or "[]")
+            existing.extend(outputs)
+            conn.execute("""
+                UPDATE task_results
+                   SET summary=?, agent_outputs=?, display_status=?, updated_at=?
+                 WHERE task_id=?
+            """, (full_output[:500], json.dumps(existing), "review", now_iso(), task_id))
+    # Move kanban task to review when all agents done
+    try:
+        kb = sqlite3.connect(KANBAN_DB_PATH, timeout=2)
+        kb.execute("UPDATE tasks SET status=?, updated_at=? WHERE id=?", ("review", int(time.time()), task_id))
+        kb.commit()
+        kb.close()
+    except Exception:
+        pass
 
 
 def gateway_sse_stream(path, on_event, timeout=120):
@@ -420,6 +629,9 @@ def finalize_app_run(run_id, status, output="", error_msg=None):
     replace_session_messages(run["session_id"], updated)
     update_app_run(run_id, status=status, output=output, error=error_msg)
     persist_run_event(run_id, f"run.{status}", {"output": output, "error": error_msg})
+    # If this run was for a task, check if all agent runs for that task are done
+    if run.get("task_id"):
+        check_task_complete(run["task_id"])
 
 
 def app_run_worker(run_id):
@@ -494,14 +706,136 @@ def app_run_worker(run_id):
         finalize_app_run(run_id, "failed", accumulated_output, str(e))
 
 
+def set_task_display_status(task_id, status):
+    if not task_id or not status:
+        return
+    with _db_lock, db() as conn:
+        conn.execute("UPDATE task_results SET display_status=?, updated_at=? WHERE task_id=?", (status, now_iso(), task_id))
+    try:
+        kb = sqlite3.connect(KANBAN_DB_PATH, timeout=2)
+        kb.execute("UPDATE tasks SET status=?, updated_at=? WHERE id=?", (status, int(time.time()), task_id))
+        kb.commit()
+        kb.close()
+    except Exception:
+        pass
+
+
+def mark_app_run_interrupted(run_id, reason):
+    run = get_app_run(run_id)
+    if not run:
+        return False
+    final = reason or "interrupted"
+    msgs = get_session_messages(run["session_id"])
+    updated = []
+    for m in msgs:
+        if m.get("id") == run["assistant_message_id"]:
+            m = {**m, "content": final}
+        updated.append(m)
+    replace_session_messages(run["session_id"], updated)
+    update_app_run(run_id, status="cancelled", output="", error=final)
+    persist_run_event(run_id, "run.cancelled", {"error": final, "interrupted": True})
+    if run.get("task_id"):
+        set_task_display_status(run["task_id"], "ready")
+    return True
+
+
 def stop_app_run(run_id):
     run = get_app_run(run_id)
     if not run: return False
     if run.get("gateway_run_id"):
         try: gateway_json(f"/v1/runs/{run['gateway_run_id']}/stop", "POST", {}, timeout=10)
         except Exception: pass
-    finalize_app_run(run_id, "cancelled", "", "cancelled")
+    mark_app_run_interrupted(run_id, "cancelled")
     return True
+
+
+def gateway_run_missing(exc):
+    text = str(exc)
+    return "failed 404" in text or "run_not_found" in text or "Run not found" in text
+
+
+def recover_existing_gateway_run(run_id, gateway_run_id, max_gateway_errors=12):
+    """Poll an already-started gateway run after bridge restart.
+
+    The bridge worker thread is not durable, but the gateway may still have the
+    run. Reattach via polling so Express DB gets finalized instead of staying
+    stuck in running forever. If the gateway has lost the run, mark it as
+    interrupted and move the task back to Ready for retry.
+    """
+    consecutive_errors = 0
+    while True:
+        run = get_app_run(run_id)
+        if not run or run.get("status") in TERMINAL_RUN_STATUSES:
+            return
+        try:
+            status = gateway_json(f"/v1/runs/{gateway_run_id}", timeout=20)
+            consecutive_errors = 0
+        except Exception as e:
+            if gateway_run_missing(e):
+                persist_run_event(run_id, "recovery.missing", {"gateway_run_id": gateway_run_id, "error": str(e)})
+                mark_app_run_interrupted(run_id, "interrupted: gateway run no longer exists after restart")
+                return
+            consecutive_errors += 1
+            persist_run_event(run_id, "recovery.waiting", {"gateway_run_id": gateway_run_id, "error": str(e), "attempt": consecutive_errors})
+            if consecutive_errors >= max_gateway_errors:
+                mark_app_run_interrupted(run_id, "interrupted: gateway unavailable during recovery")
+                return
+            time.sleep(2.5)
+            continue
+
+        st = status.get("status", "running")
+        output = status.get("output") or ""
+        if output and output != (run.get("output") or ""):
+            update_app_run(run_id, output=output)
+            persist_run_event(run_id, "run.status", {"status": st, "output_len": len(output), "recovered": True})
+        if st in TERMINAL_RUN_STATUSES:
+            finalize_app_run(run_id, st, output, status.get("error"))
+            return
+        update_app_run(run_id, status=st or "running")
+        time.sleep(1.5)
+
+
+def recover_nonterminal_app_runs():
+    with _db_lock, db() as conn:
+        rows = conn.execute("""
+            SELECT id, task_id, status, gateway_run_id
+              FROM app_runs
+             WHERE status NOT IN ('completed', 'failed', 'cancelled')
+             ORDER BY created_at ASC
+        """).fetchall()
+    recovered = 0
+    interrupted = 0
+    for row in rows:
+        r = dict(row)
+        rid = r["id"]
+        gateway_run_id = r.get("gateway_run_id")
+        if not gateway_run_id:
+            mark_app_run_interrupted(rid, "interrupted: bridge restarted before gateway run was created")
+            interrupted += 1
+            continue
+        try:
+            status = gateway_json(f"/v1/runs/{gateway_run_id}", timeout=8)
+        except Exception as e:
+            if gateway_run_missing(e):
+                persist_run_event(rid, "recovery.missing", {"gateway_run_id": gateway_run_id, "error": str(e)})
+                mark_app_run_interrupted(rid, "interrupted: gateway run no longer exists after restart")
+                interrupted += 1
+            else:
+                persist_run_event(rid, "recovery.waiting", {"gateway_run_id": gateway_run_id, "error": str(e), "attempt": 1})
+                threading.Thread(target=recover_existing_gateway_run, args=(rid, gateway_run_id), daemon=True).start()
+                recovered += 1
+            continue
+        st = status.get("status", "running")
+        if st in TERMINAL_RUN_STATUSES:
+            finalize_app_run(rid, st, status.get("output") or "", status.get("error"))
+            recovered += 1
+        else:
+            update_app_run(rid, status=st or "running")
+            persist_run_event(rid, "recovery.reattached", {"gateway_run_id": gateway_run_id, "status": st})
+            threading.Thread(target=recover_existing_gateway_run, args=(rid, gateway_run_id), daemon=True).start()
+            recovered += 1
+    if rows:
+        print(f"[bridge] recovery scanned {len(rows)} non-terminal runs: recovered={recovered} interrupted={interrupted}", file=sys.stderr)
 
 
 def hermes(*args, timeout=60):
@@ -722,6 +1056,114 @@ class Handler(BaseHTTPRequestHandler):
     def _error(self, msg, status=500): self._json({"error": msg}, status)
     def do_OPTIONS(self): self._json({})
 
+    def _handle_agent_action(self, profile, action):
+        if not action:
+            return self._json({"error": f"Unknown action: {action}"}, 400)
+        if action == "start":
+            with _agent_lock:
+                existing = _agent_processes.get(profile)
+                if existing and existing["status"] == "running":
+                    return self._json({"ok": False, "error": f"{profile} is already running"})
+            config_path = os.path.join(os.path.expanduser("~/hermes-data/profiles"), profile, "config.yaml")
+            model = "hermes-agent"
+            try:
+                with open(config_path) as f:
+                    cfg = yaml.safe_load(f) or {}
+                model = (cfg.get("model") or {}).get("default", "hermes-agent")
+            except: pass
+            try:
+                proc = subprocess.Popen(
+                    ["hermes", "chat", "-q", f"Agent {profile} started. Awaiting tasks."],
+                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                )
+                with _agent_lock:
+                    _agent_processes[profile] = {
+                        "pid": proc.pid, "started_at": time.strftime("%H:%M:%S"),
+                        "model": model, "status": "running",
+                    }
+                return self._json({"ok": True, "profile": profile, "pid": proc.pid, "status": "running", "model": model})
+            except Exception as e:
+                return self._json({"ok": False, "error": str(e)}, 500)
+        elif action == "stop":
+            with _agent_lock:
+                entry = _agent_processes.get(profile)
+            if entry:
+                try:
+                    os.kill(entry["pid"], signal.SIGTERM if hasattr(signal, 'SIGTERM') else 15)
+                    with _agent_lock:
+                        _agent_processes[profile]["status"] = "stopped"
+                except ProcessLookupError: pass
+                except Exception as e:
+                    return self._json({"ok": False, "error": str(e)}, 500)
+            return self._json({"ok": True, "profile": profile, "status": "stopped"})
+        elif action == "freeze":
+            with _agent_lock:
+                entry = _agent_processes.get(profile)
+            if entry:
+                try:
+                    os.kill(entry["pid"], signal.SIGSTOP if hasattr(signal, 'SIGSTOP') else 19)
+                    with _agent_lock:
+                        _agent_processes[profile]["status"] = "frozen"
+                    return self._json({"ok": True, "profile": profile, "status": "frozen"})
+                except ProcessLookupError:
+                    return self._json({"ok": False, "error": "Process not found"}, 404)
+                except Exception as e:
+                    return self._json({"ok": False, "error": str(e)}, 500)
+            return self._json({"ok": True, "profile": profile, "status": "stopped", "note": "no tracked process"})
+        elif action == "unfreeze":
+            with _agent_lock:
+                entry = _agent_processes.get(profile)
+            if entry:
+                try:
+                    os.kill(entry["pid"], signal.SIGCONT if hasattr(signal, 'SIGCONT') else 18)
+                    with _agent_lock:
+                        _agent_processes[profile]["status"] = "running"
+                    return self._json({"ok": True, "profile": profile, "status": "running"})
+                except ProcessLookupError:
+                    return self._json({"ok": False, "error": "Process not found"}, 404)
+                except Exception as e:
+                    return self._json({"ok": False, "error": str(e)}, 500)
+            return self._json({"ok": True, "profile": profile, "status": "stopped", "note": "no tracked process"})
+        elif action == "reset":
+            with _agent_lock:
+                entry = _agent_processes.get(profile)
+            if entry:
+                try:
+                    os.kill(entry["pid"], signal.SIGKILL if hasattr(signal, 'SIGKILL') else 9)
+                except ProcessLookupError: pass
+                _agent_processes.pop(profile, None)
+            config_path = os.path.join(os.path.expanduser("~/hermes-data/profiles"), profile, "config.yaml")
+            model = "hermes-agent"
+            try:
+                with open(config_path) as f:
+                    cfg = yaml.safe_load(f) or {}
+                model = (cfg.get("model") or {}).get("default", "hermes-agent")
+            except: pass
+            try:
+                proc = subprocess.Popen(
+                    ["hermes", "chat", "-q", f"Agent {profile} reset and restarted."],
+                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                )
+                with _agent_lock:
+                    _agent_processes[profile] = {
+                        "pid": proc.pid, "started_at": time.strftime("%H:%M:%S"),
+                        "model": model, "status": "running",
+                    }
+                return self._json({"ok": True, "profile": profile, "pid": proc.pid, "status": "running"})
+            except Exception as e:
+                return self._json({"ok": False, "error": str(e)}, 500)
+        elif action == "kill":
+            with _agent_lock:
+                entry = _agent_processes.pop(profile, None)
+            if entry:
+                try:
+                    os.kill(entry["pid"], signal.SIGKILL if hasattr(signal, 'SIGKILL') else 9)
+                except ProcessLookupError: pass
+                except Exception as e:
+                    return self._json({"ok": False, "error": str(e)}, 500)
+            return self._json({"ok": True, "profile": profile, "status": "killed"})
+        return self._json({"error": f"Unknown action: {action}"}, 400)
+
     def do_GET(self):
         path = urlparse(self.path).path
 
@@ -791,11 +1233,45 @@ class Handler(BaseHTTPRequestHandler):
 
         # ── Tasks ──────────────────────────────────────────────
         if path == "/v1/tasks":
-            code, out, err = hermes("kanban", "list", "--json")
-            if code == 0 and out:
-                try: return self._json({"tasks": json.loads(out) if isinstance(json.loads(out), list) else []})
-                except: pass
-            return self._json({"tasks": []})
+            try:
+                kb = sqlite3.connect(KANBAN_DB_PATH, timeout=2)
+                kb.row_factory = sqlite3.Row
+                rows = kb.execute("SELECT * FROM tasks WHERE status NOT IN ('archived') ORDER BY created_at DESC").fetchall()
+                tasks = [dict(r) for r in rows]
+                kb.close()
+                # Enrich with task numbers from our SQLite
+                with _db_lock, db() as conn:
+                    for t in tasks:
+                        r = conn.execute("SELECT task_number, display_status FROM task_results WHERE task_id=?", (t["id"],)).fetchone()
+                        if r:
+                            t["task_number"] = r[0]
+                            display_status = reconcile_task_display_status(t["id"], r[1], conn)
+                            if display_status and t.get("status") not in ("done",):
+                                t["status"] = display_status
+                        else:
+                            num = next_task_number(conn)
+                            conn.execute("""INSERT INTO task_results(task_id,task_number,title,created_at,updated_at)
+                                          VALUES(?,?,?,?,?)""", (t["id"], num, t.get("title","Untitled"), now_iso(), now_iso()))
+                            t["task_number"] = num
+                return self._json({"tasks": tasks})
+            except Exception as e:
+                return self._json({"tasks": [], "error": str(e)})
+
+        if path == "/v1/tasks/archive":
+            q = parse_qs(urlparse(self.path).query)
+            page = int(q.get("page", ["1"])[0])
+            limit = int(q.get("limit", ["20"])[0])
+            search = q.get("search", [""])[0]
+            return self._json(list_archived_tasks(page, limit, search))
+
+        if path.startswith("/v1/tasks/") and path.endswith("/runs"):
+            tid = path.split("/")[3]
+            return self._json({"runs": get_runs_with_events_by_task(tid)})
+
+        if path.startswith("/v1/tasks/") and path.endswith("/result"):
+            tid = path.split("/")[3]
+            result = get_task_result(tid)
+            return self._json(result or {"error": "not found"}, 404 if not result else 200)
 
         # ── Agents ─────────────────────────────────────────────
         if path == "/v1/agents":
@@ -825,13 +1301,29 @@ class Handler(BaseHTTPRequestHandler):
                                     elif "Ops Agent" in soul: emoji = "⚙️"
                                     elif "Reviewer Agent" in soul: emoji = "✅"
                             except: pass
+                        # Merge with tracked process info
+                        with _agent_lock:
+                            proc = _agent_processes.get(profile)
+                        pid = proc["pid"] if proc else None
+                        proc_status = proc["status"] if proc else "idle"
+                        uptime = 0
+                        if proc and proc.get("started_at"):
+                            import datetime
+                            try:
+                                fmt = "%H:%M:%S"
+                                started = datetime.datetime.strptime(proc["started_at"], fmt)
+                                now = datetime.datetime.strptime(time.strftime(fmt), fmt)
+                                uptime = int((now - started).total_seconds())
+                            except: pass
                         agents.append({
                             "id": profile, "profile": profile, "name": name,
                             "persona": {"name": name, "emoji": emoji},
                             "model": parts[1] if len(parts) > 1 else "unknown",
-                            "status": parts[2] if len(parts) > 2 else "idle",
+                            "status": proc_status,
+                            "pid": pid,
+                            "uptime_seconds": uptime,
                             "tools_enabled": [],
-                            "can_start": True,
+                            "can_start": not proc or proc_status not in ("running", "frozen"),
                         })
             return self._json({"agents": agents})
 
@@ -858,25 +1350,13 @@ class Handler(BaseHTTPRequestHandler):
             except Exception as e:
                 return self._json({"error": str(e)}, 500)
 
-        # ── Agent actions (start/stop/freeze/reset/kill) ────────
+        # ── Agent actions (POST-only; reject GET for actions) ──
         if path.startswith("/v1/agents/") and len(path) > 10:
             parts = path.split("/")
-            profile = parts[-2] if parts[-1] in ("start", "stop", "freeze", "reset", "kill") else parts[-1]
-            action = parts[-1] if parts[-1] in ("start", "stop", "freeze", "reset", "kill") else None
-            if action == "start":
-                code, out, err = hermes("profile", "show", profile, timeout=5)
-                if code != 0:
-                    return self._json({"ok": False, "error": f"Profile '{profile}' not found"})
-                return self._json({"ok": True, "profile": profile, "status": "idle", "message": f"{profile} is ready"})
-            elif action == "stop":
-                return self._json({"ok": True, "profile": profile, "status": "stopped"})
-            elif action == "freeze":
-                return self._json({"ok": True, "profile": profile, "status": "frozen"})
-            elif action == "reset":
-                return self._json({"ok": True, "profile": profile, "status": "idle"})
-            elif action == "kill":
-                return self._json({"ok": True, "profile": profile, "status": "stopped"})
-            return self._json({"error": f"Unknown action: {action}"}, 400)
+            actions_set = {"start", "stop", "freeze", "unfreeze", "reset", "kill"}
+            action = parts[-1] if parts[-1] in actions_set else None
+            if action:
+                return self._json({"error": "use POST for agent actions"}, 405)
 
         # ── Cron jobs ───────────────────────────────────────────
         if path == "/v1/cron":
@@ -935,6 +1415,38 @@ class Handler(BaseHTTPRequestHandler):
             rid = path.split("/")[4]
             return self._json({"ok": stop_app_run(rid)})
 
+        # ── Agent actions (POST) ─────────────────────────────────
+        if path.startswith("/v1/agents/") and len(path) > 10:
+            parts = path.split("/")
+            actions_set = {"start", "stop", "freeze", "unfreeze", "reset", "kill"}
+            profile = parts[-2] if parts[-1] in actions_set else parts[-1]
+            action = parts[-1] if parts[-1] in actions_set else None
+            if not action:
+                return self._json({"error": f"Unknown action: {action}"}, 400)
+            # Delegate to the shared handler
+            return self._handle_agent_action(profile, action)
+
+        # ── Missions (Conductor) ─────────────────────────────────
+        if path == "/v1/missions":
+            goal = body.get("goal", "").strip()
+            if not goal:
+                return self._json({"error": "goal required"}, 400)
+            try:
+                # Create a real Hermes run for this mission
+                run = create_app_chat_run({
+                    "session_id": f"mission_{uuid.uuid4().hex[:8]}",
+                    "input": goal,
+                    "model": "hermes-agent",
+                })
+                return self._json({
+                    "ok": True,
+                    "mission_id": run.get("id", f"mission_{uuid.uuid4().hex[:8]}"),
+                    "run": run,
+                    "status": "started",
+                }, 202)
+            except Exception as e:
+                return self._json({"ok": False, "error": str(e)}, 500)
+
         if path == "/v1/swarm":
             question, agents, pattern, max_rounds = body.get("question", ""), body.get("agents", []), body.get("pattern", "debate"), body.get("max_rounds", 3)
             if not question or len(agents) < 2: return self._json({"error": "question + 2+ agents required"}, 400)
@@ -947,12 +1459,127 @@ class Handler(BaseHTTPRequestHandler):
             t.start()
             return self._json({"swarm_id": sid, "status": "starting", "question": question, "agents": len(agents), "max_rounds": max_rounds, "check": f"GET /v1/swarm/{sid}"}, 202)
 
+        # ── Swarm intervention ───────────────────────────────────
+        if path.startswith("/v1/swarm/") and path.endswith("/intervene"):
+            sid = path.split("/")[3]
+            message = body.get("message", "").strip()
+            if not message:
+                return self._json({"error": "message required"}, 400)
+            with _swarm_lock:
+                session = _swarm_sessions.get(sid)
+                if not session:
+                    return self._json({"error": "swarm not found"}, 404)
+                if session["status"] not in ("starting", "running"):
+                    return self._json({"error": f"swarm is {session['status']}, not running"}, 400)
+                # Add human intervention message
+                session["messages"].append({
+                    "agent": "human", "role": "Intervention",
+                    "message": message, "round": session["current_round"],
+                    "timestamp": time.strftime("%H:%M:%S"),
+                })
+                # Kick off an extra round with the intervention context
+                extra_round = session["current_round"] + 1
+                session["max_rounds"] = max(session["max_rounds"], extra_round)
+            t = threading.Thread(target=debate_worker, args=(
+                sid, session["question"], session["agents"], session["pattern"],
+                session["max_rounds"]
+            ), daemon=True)
+            t.start()
+            return self._json({"ok": True, "swarm_id": sid, "intervention": message, "status": "running"})
+
         if path == "/v1/tasks":
-            title, assignee = body.get("title", "Untitled"), body.get("assignee_profile", "")
-            cmd = ["kanban", "create", title]
-            if assignee: cmd.extend(["--assignee", assignee])
-            code, out, err = hermes(*cmd)
-            return self._json({"ok": code == 0, "task_id": out, "title": title, "error": err}, 201 if code == 0 else 500)
+            title = body.get("title", "Untitled")
+            assignee = body.get("assignee_profile", "") or body.get("assignee", "")
+            description = body.get("description", "") or body.get("body", "")
+            assignee_profiles = body.get("assignee_profiles", "")
+            frontend_status = body.get("status", "ready")
+            # Generate task ID and insert directly into kanban.db
+            import uuid
+            task_id = f"t_{uuid.uuid4().hex[:8]}"
+            ts = int(time.time())
+            status = "triage" if frontend_status == "todo" else frontend_status
+            if status not in ("triage", "ready", "in_progress", "review", "done", "blocked"):
+                status = "ready"
+            try:
+                kb = sqlite3.connect(KANBAN_DB_PATH, timeout=2)
+                kb.execute("""INSERT INTO tasks(id,title,body,assignee,status,priority,created_by,created_at,workspace_kind)
+                            VALUES(?,?,?,?,?,?,?,?,?)""",
+                          (task_id, title, description, assignee, status, 0, "user", ts, "scratch"))
+                kb.commit()
+                kb.close()
+            except Exception as e:
+                return self._json({"ok": False, "error": str(e)}, 500)
+            # Assign sequential number and store in task_results
+            task_number = next_task_number()
+            upsert_task_result(task_id, task_number, title, display_status=frontend_status or None)
+            return self._json({"ok": True, "task_id": task_id, "task_number": task_number, "title": title}, 201)
+
+        # ── Task execute (background, no chat visible) ─────────
+        if path == "/v1/tasks/execute":
+            task_id = body.get("task_id", "")
+            profiles = body.get("profiles", [])
+            prompt = body.get("prompt", "")
+            models = body.get("models") or {}
+            if not isinstance(models, dict):
+                models = {}
+            if not task_id or not profiles:
+                return self._json({"error": "task_id and profiles required"}, 400)
+            runs = []
+            for profile in profiles:
+                session_id = f"task-exec-{task_id}-{profile}-{int(time.time()*1000)}"
+                model = models.get(profile) or body.get("model_override") or profile
+                try:
+                    run = create_app_chat_run({
+                        "session_id": session_id,
+                        "content": prompt,
+                        "model": model,
+                        "task_id": task_id,
+                        "hidden": True,
+                    })
+                    runs.append({"profile": profile, "model": model, "run_id": run.get("id") if run else None, "status": "started"})
+                except Exception as e:
+                    runs.append({"profile": profile, "error": str(e), "status": "failed"})
+            return self._json({"ok": True, "task_id": task_id, "runs": runs}, 202)
+
+        # ── Task stop (cancel all active runs) ─────────────────
+        if path.startswith("/v1/tasks/") and path.endswith("/stop"):
+            tid = path.split("/")[3]
+            runs = get_runs_by_task(tid)
+            stopped = []
+            for r in runs:
+                if r["status"] not in ("completed", "failed", "cancelled"):
+                    stop_app_run(r["id"])
+                    stopped.append({"run_id": r["id"], "gateway_run_id": r.get("gateway_run_id"), "status": r["status"]})
+            # Move kanban task back to ready so user can restart
+            try:
+                kb = sqlite3.connect(KANBAN_DB_PATH, timeout=2)
+                kb.execute("UPDATE tasks SET status=?, updated_at=? WHERE id=? AND status=?",
+                           ("ready", int(time.time()), tid, "in_progress"))
+                kb.commit()
+                kb.close()
+            except Exception:
+                pass
+            return self._json({"ok": True, "task_id": tid, "stopped": stopped, "count": len(stopped)})
+
+        # ── Task result / archive (POST) ───────────────────────
+        if path.startswith("/v1/tasks/") and path.endswith("/result"):
+            tid = path.split("/")[3]
+            summary = body.get("summary", "")
+            files_changed = body.get("files_changed", [])
+            changelog = body.get("changelog", "")
+            agent_outputs = body.get("agent_outputs", [])
+            with _db_lock, db() as conn:
+                result = conn.execute("SELECT * FROM task_results WHERE task_id=?", (tid,)).fetchone()
+            if result:
+                upsert_task_result(tid, result["task_number"], result["title"], summary, files_changed, changelog, agent_outputs)
+            else:
+                upsert_task_result(tid, 0, tid, summary, files_changed, changelog, agent_outputs)
+            return self._json({"ok": True})
+
+        if path.startswith("/v1/tasks/") and path.endswith("/archive"):
+            tid = path.split("/")[3]
+            archive_task(tid)
+            return self._json({"ok": True})
 
         if path.startswith("/v1/profiles/") and path.endswith("/config"):
             profile = path.split("/")[3]
@@ -1041,16 +1668,37 @@ class Handler(BaseHTTPRequestHandler):
 
         if path.startswith("/v1/tasks/") and len(path) > 10:
             tid = path.split("/")[-1]
-            if body.get("status") == "done":
-                code, out, err = hermes("kanban", "complete", tid)
-                return self._json({"ok": code == 0, "error": err or None})
-            # General update: title, assignee, priority via kanban edit
-            title = body.get("title")
-            assignee = body.get("assignee_profile")
-            if title:
-                code, out, err = hermes("kanban", "edit", tid, "--title", title, timeout=15)
-                return self._json({"ok": code == 0, "output": out, "error": err or None})
-            return self._json({"error": f"unsupported update"}, 400)
+            status_change = body.get("status", "").strip()
+            # Mark done via direct kanban.db update
+            if status_change == "done":
+                try:
+                    kb = sqlite3.connect(KANBAN_DB_PATH, timeout=2)
+                    kb.execute("UPDATE tasks SET status='done', completed_at=? WHERE id=?", (int(time.time()), tid))
+                    kb.commit()
+                    kb.close()
+                    return self._json({"ok": True})
+                except Exception as e:
+                    return self._json({"ok": False, "error": str(e)})
+            # Persist non-done status changes to display_status in task_results
+            if status_change:
+                with _db_lock, db() as conn:
+                    conn.execute("UPDATE task_results SET display_status=?, updated_at=? WHERE task_id=?",
+                               (status_change, now_iso(), tid))
+            # Reassign via direct kanban.db update
+            if "assignee_profile" in body:
+                profile = body.get("assignee_profile", "").strip() or None
+                try:
+                    kb = sqlite3.connect(KANBAN_DB_PATH, timeout=2)
+                    kb.execute("UPDATE tasks SET assignee=? WHERE id=?", (profile, tid))
+                    kb.commit()
+                    kb.close()
+                except Exception:
+                    pass
+                if len(body) <= 2:
+                    return self._json({"ok": True})
+            if status_change:
+                return self._json({"ok": True, "note": "display_status updated"})
+            return self._json({"ok": True, "note": "limited updates supported; title changes require recreate"})
         self._error("Not found", 404)
 
     def do_DELETE(self):
@@ -1063,10 +1711,30 @@ class Handler(BaseHTTPRequestHandler):
             ok = cron_cli_ok(code, out, err)
             return self._json({"ok": ok, "output": out, "error": err or None}, 200 if ok else 404)
 
+        if path.startswith("/v1/tasks/archive/") and len(path) > 18:
+            tid = path.split("/")[4]
+            with _db_lock, db() as conn:
+                conn.execute("DELETE FROM task_results WHERE task_id=?", (tid,))
+                conn.execute("DELETE FROM app_runs WHERE task_id=?", (tid,))
+            try:
+                kb = sqlite3.connect(KANBAN_DB_PATH, timeout=2)
+                kb.execute("UPDATE tasks SET status='archived' WHERE id=?", (tid,))
+                kb.commit()
+                kb.close()
+            except Exception:
+                pass
+            return self._json({"ok": True})
+
         if path.startswith("/v1/tasks/") and len(path) > 10:
             tid = path.split("/")[-1]
-            code, out, err = hermes("kanban", "archive", tid, timeout=15)
-            return self._json({"ok": code == 0, "output": out, "error": err or None})
+            try:
+                kb = sqlite3.connect(KANBAN_DB_PATH, timeout=2)
+                kb.execute("UPDATE tasks SET status='archived' WHERE id=?", (tid,))
+                kb.commit()
+                kb.close()
+            except Exception:
+                pass
+            return self._json({"ok": True})
 
         if path.startswith("/v1/app/sessions/"):
             sid = path.split("/")[4]
@@ -1082,6 +1750,7 @@ class Handler(BaseHTTPRequestHandler):
 def main():
     init_db()
     s = HTTPServer(("127.0.0.1", PORT), Handler)
+    threading.Thread(target=recover_nonterminal_app_runs, daemon=True).start()
     print(f"Hermes Desktop Bridge → http://127.0.0.1:{PORT}")
     print(f"  App DB: {DB_PATH} (/v1/app/sessions, /v1/app/sessions/{{id}}/messages)")
     print(f"  Vault: /v1/vault/root, /v1/vault/list, /v1/vault/read, /v1/vault/search")

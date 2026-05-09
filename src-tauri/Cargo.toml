@@ -1,6 +1,6 @@
 [package]
 name = "app"
-version = "0.3.0"
+version = "0.5.0"
 description = "Hermes Express — Tauri + React Desktop App"
 authors = ["you"]
 license = ""
