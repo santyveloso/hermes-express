@@ -13,7 +13,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/nousresearch/hermes-express"><img src="https://img.shields.io/github/stars/nousresearch/hermes-express?style=flat&logo=github&color=4338CA" alt="Stars" /></a>
+  <a href="https://github.com/hxzss/hermes-express"><img src="https://img.shields.io/github/stars/hxzss/hermes-express?style=flat&logo=github&color=4338CA" alt="Stars" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue?style=flat&color=4338CA" alt="License" /></a>
   <a href="https://react.dev"><img src="https://img.shields.io/badge/React-19-4338CA?style=flat&logo=react" alt="React" /></a>
   <a href="https://vite.dev"><img src="https://img.shields.io/badge/Vite-6-4338CA?style=flat&logo=vite" alt="Vite" /></a>
@@ -84,7 +84,7 @@ Open http://localhost:5173 in your browser.
 
 ```bash
 # 1. Clone the repo
-git clone https://github.com/nousresearch/hermes-express.git
+git clone https://github.com/hxzss/hermes-express.git
 cd hermes-express
 
 # 2. Install dependencies
