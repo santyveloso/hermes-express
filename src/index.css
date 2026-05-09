@@ -1,0 +1,531 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: 'Geist', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono', monospace;
+  --font-display: 'Space Grotesk', 'Geist', sans-serif;
+}
+
+/* ═══════════════════════════════════════════════════════════════
+   Hermes Express — Theme System v2 (Glass)
+   ═══════════════════════════════════════════════════════════════ */
+
+/* ── Dark (default) — Midnight Nordic inspired ──────────────── */
+:root,
+[data-theme="dark"] {
+  --theme-bg: #080b14;
+  --theme-bg-gradient: linear-gradient(135deg, #080b14 0%, #0e1220 50%, #0a121e 100%);
+  --theme-sidebar: #0e1220;
+  --theme-panel: #131829;
+  --theme-card: #181e33;
+  --theme-border: #1f2640;
+  --theme-text: #dce3f8;
+  --theme-muted: #6b7394;
+  --theme-accent: #7c9bff;
+  --theme-accent-hover: #a0b8ff;
+  --theme-accent-subtle: rgba(124, 155, 255, 0.12);
+  --theme-danger: #ff6b6b;
+  --theme-success: #5cc9a7;
+  --theme-warning: #ffa94d;
+  --theme-glass: rgba(8, 11, 20, 0.85);
+  --theme-glass-border: rgba(255, 255, 255, 0.06);
+  --theme-input: #0e1220;
+
+  --bg-primary: var(--theme-bg);
+  --bg-secondary: var(--theme-sidebar);
+  --bg-tertiary: var(--theme-panel);
+  --bg-hover: var(--theme-card);
+  --text-primary: var(--theme-text);
+  --text-secondary: #9aa1c0;
+  --text-muted: var(--theme-muted);
+  --border: var(--theme-border);
+  --accent: var(--theme-accent);
+  --accent-hover: var(--theme-accent-hover);
+  --danger: var(--theme-danger);
+  --success: var(--theme-success);
+}
+
+/* ── Light — Liquid Glass Courier inspired ──────────────────── */
+[data-theme="light"] {
+  --theme-bg: #f8f9ff;
+  --theme-bg-gradient: linear-gradient(135deg, #f8f9ff 0%, #eaf1ff 50%, #e5dcf4 100%);
+  --theme-sidebar: #eff2ff;
+  --theme-panel: #e6ecff;
+  --theme-card: #dce3fc;
+  --theme-border: #c6cde6;
+  --theme-text: #1a1f36;
+  --theme-muted: #7a82a8;
+  --theme-accent: #4b5a9c;
+  --theme-accent-hover: #3d4b85;
+  --theme-accent-subtle: rgba(75, 90, 156, 0.10);
+  --theme-danger: #d33f3f;
+  --theme-success: #2e8b6c;
+  --theme-warning: #cd7a22;
+  --theme-glass: rgba(255, 255, 255, 0.65);
+  --theme-glass-border: rgba(75, 90, 156, 0.08);
+  --theme-input: #eff2ff;
+
+  --bg-primary: var(--theme-bg);
+  --bg-secondary: var(--theme-sidebar);
+  --bg-tertiary: var(--theme-panel);
+  --bg-hover: var(--theme-card);
+  --text-primary: var(--theme-text);
+  --text-secondary: #4a5280;
+  --text-muted: var(--theme-muted);
+  --border: var(--theme-border);
+  --accent: var(--theme-accent);
+  --accent-hover: var(--theme-accent-hover);
+  --danger: var(--theme-danger);
+  --success: var(--theme-success);
+}
+
+/* ── SciFi (cyberpunk HUD) — Hermes Liquid Dark inspired ────── */
+[data-theme="scifi"] {
+  --theme-bg: #060b18;
+  --theme-bg-gradient: none;
+  --theme-sidebar: #0a1628;
+  --theme-panel: #0d1b2a;
+  --theme-card: #112240;
+  --theme-border: #1a3a5c;
+  --theme-text: #e0f7fa;
+  --theme-muted: #5d9bb8;
+  --theme-accent: #00f0ff;
+  --theme-accent-hover: #00e5ff;
+  --theme-accent-subtle: rgba(0, 240, 255, 0.10);
+  --theme-danger: #ff5252;
+  --theme-success: #64ffda;
+  --theme-warning: #ff6b35;
+  --theme-glass: rgba(6, 11, 24, 0.85);
+  --theme-glass-border: rgba(0, 240, 255, 0.08);
+  --theme-input: #0a1628;
+
+  --bg-primary: var(--theme-bg);
+  --bg-secondary: var(--theme-sidebar);
+  --bg-tertiary: var(--theme-panel);
+  --bg-hover: var(--theme-card);
+  --text-primary: var(--theme-text);
+  --text-secondary: #8ab4d0;
+  --text-muted: var(--theme-muted);
+  --border: var(--theme-border);
+  --accent: var(--theme-accent);
+  --accent-hover: var(--theme-accent-hover);
+  --danger: var(--theme-danger);
+  --success: var(--theme-success);
+}
+
+/* ── Base ────────────────────────────────────────────────────── */
+body {
+  margin: 0;
+  font-family: 'Geist', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
+  background: var(--theme-bg-gradient, var(--theme-bg));
+  background-attachment: fixed;
+  color: var(--theme-text);
+  height: 100vh;
+  overflow: hidden;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+#root { height: 100vh; }
+
+/* Scrollbar — subtle until hovered */
+* { scrollbar-width: thin; scrollbar-color: transparent transparent; }
+*:hover { scrollbar-color: var(--theme-border) transparent; }
+::-webkit-scrollbar { width: 6px; height: 6px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background-color: var(--theme-border); border-radius: 9999px; }
+::-webkit-scrollbar-thumb:hover { background-color: var(--theme-muted); }
+
+/* Prose */
+[data-theme="light"] .prose {
+  --tw-prose-body: var(--theme-text);
+  --tw-prose-headings: var(--theme-text);
+  --tw-prose-links: var(--theme-accent);
+  --tw-prose-bold: var(--theme-text);
+  --tw-prose-counters: var(--theme-muted);
+  --tw-prose-bullets: var(--theme-muted);
+  --tw-prose-hr: var(--theme-border);
+  --tw-prose-quotes: var(--theme-muted);
+  --tw-prose-code: var(--theme-accent);
+  --tw-prose-pre-code: var(--theme-text);
+  --tw-prose-pre-bg: var(--theme-panel);
+}
+
+[data-theme="dark"] .prose, [data-theme="scifi"] .prose {
+  --tw-prose-body: var(--theme-text);
+  --tw-prose-headings: var(--theme-text);
+  --tw-prose-links: var(--theme-accent);
+  --tw-prose-bold: var(--theme-text);
+  --tw-prose-counters: var(--theme-muted);
+  --tw-prose-bullets: var(--theme-muted);
+  --tw-prose-hr: var(--theme-border);
+  --tw-prose-quotes: var(--theme-muted);
+  --tw-prose-code: var(--theme-accent);
+}
+
+::selection { background: var(--theme-accent); color: white; }
+
+/* ── Utility classes ─────────────────────────────────────────── */
+.theme-bg { background-color: var(--theme-bg) !important; }
+.theme-sidebar { background-color: var(--theme-sidebar) !important; }
+.theme-panel { background-color: var(--theme-panel) !important; }
+.theme-card { background-color: var(--theme-card) !important; }
+.theme-border { border-color: var(--theme-border) !important; }
+.theme-text { color: var(--theme-text) !important; }
+.theme-muted { color: var(--theme-muted) !important; }
+.theme-accent-text { color: var(--theme-accent) !important; }
+
+/* ── Glass utility classes ──────────────────────────────────── */
+.glass-panel {
+  background: var(--theme-glass);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  border: 1px solid var(--theme-glass-border);
+  box-shadow: 0 4px 30px rgba(0, 0, 0, 0.08);
+}
+
+.glass-card {
+  background: color-mix(in srgb, var(--theme-panel) 60%, transparent);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid var(--theme-glass-border);
+  box-shadow: 0 2px 16px rgba(0, 0, 0, 0.04);
+  transition: all 0.2s ease;
+}
+
+.glass-card:hover {
+  border-color: color-mix(in srgb, var(--theme-accent) 20%, transparent);
+  box-shadow: 0 4px 24px rgba(0, 0, 0, 0.08);
+}
+
+.glass-recessed {
+  background: color-mix(in srgb, var(--theme-input) 70%, transparent);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid var(--theme-glass-border);
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.1);
+}
+
+.liquid-inner-shadow {
+  box-shadow: inset 0 1px 2px rgba(255, 255, 255, 0.3), inset 0 -1px 2px rgba(0, 0, 0, 0.08);
+}
+
+/* ── Audio recording waveform animation ──────────────────────── */
+@keyframes wave-bar {
+  0%, 100% { height: 4px; }
+  50% { height: 16px; }
+}
+@keyframes wave-bar-2 {
+  0%, 100% { height: 6px; }
+  50% { height: 20px; }
+}
+@keyframes wave-bar-3 {
+  0%, 100% { height: 3px; }
+  50% { height: 14px; }
+}
+@keyframes wave-bar-4 {
+  0%, 100% { height: 5px; }
+  50% { height: 18px; }
+}
+@keyframes wave-bar-5 {
+  0%, 100% { height: 8px; }
+  50% { height: 22px; }
+}
+@keyframes wave-bar-6 {
+  0%, 100% { height: 4px; }
+  50% { height: 12px; }
+}
+@keyframes wave-bar-7 {
+  0%, 100% { height: 6px; }
+  50% { height: 16px; }
+}
+
+.recording-wave span:nth-child(1) { animation: wave-bar 0.5s ease-in-out infinite; }
+.recording-wave span:nth-child(2) { animation: wave-bar-2 0.6s ease-in-out infinite 0.1s; }
+.recording-wave span:nth-child(3) { animation: wave-bar-3 0.4s ease-in-out infinite 0.2s; }
+.recording-wave span:nth-child(4) { animation: wave-bar-4 0.55s ease-in-out infinite 0.05s; }
+.recording-wave span:nth-child(5) { animation: wave-bar-5 0.45s ease-in-out infinite 0.15s; }
+.recording-wave span:nth-child(6) { animation: wave-bar-6 0.5s ease-in-out infinite 0.08s; }
+.recording-wave span:nth-child(7) { animation: wave-bar-7 0.6s ease-in-out infinite 0.12s; }
+
+@keyframes pulse-recording {
+  0% { box-shadow: 0 0 0 0 rgba(255, 92, 92, 0.5); }
+  70% { box-shadow: 0 0 0 10px rgba(255, 92, 92, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(255, 92, 92, 0); }
+}
+
+.recording-pulse {
+  animation: pulse-recording 1.5s ease-in-out infinite;
+}
+
+/* ── Toast slide-up animation ─────────────────────────── */
+@keyframes slide-up {
+  from { opacity: 0; transform: translateY(16px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+.animate-slide-up { animation: slide-up 0.3s ease-out; }
+
+/* ═══════════════════════════════════════════════════════════════
+   SciFi Theme — Glow Effects (only in SciFi mode)
+   ═══════════════════════════════════════════════════════════════ */
+[data-theme="scifi"] {
+  --theme-glow-accent: 0 0 14px rgba(0, 240, 255, 0.12);
+  --theme-glow-accent-strong: 0 0 20px rgba(0, 240, 255, 0.2);
+}
+
+[data-theme="scifi"] button:hover:not(:disabled):not(.no-glow) {
+  box-shadow: var(--theme-glow-accent);
+}
+
+[data-theme="scifi"] button:active:not(:disabled):not(.no-glow) {
+  box-shadow: var(--theme-glow-accent-strong);
+}
+
+[data-theme="scifi"] input:focus,
+[data-theme="scifi"] textarea:focus,
+[data-theme="scifi"] *:focus-within {
+  box-shadow: 0 0 0 1px rgba(0, 240, 255, 0.15), 0 0 12px rgba(0, 240, 255, 0.08);
+}
+
+[data-theme="scifi"] .bento-card-accent {
+  border-color: rgba(0, 240, 255, 0.15);
+  box-shadow: 0 0 20px rgba(0, 240, 255, 0.04);
+}
+
+[data-theme="scifi"] .nav-item-active::before {
+  box-shadow: 0 0 8px var(--theme-accent);
+}
+
+[data-theme="scifi"] .agent-card:hover {
+  box-shadow: var(--theme-glow-accent);
+  border-color: rgba(0, 240, 255, 0.3);
+}
+
+[data-theme="scifi"] [data-accent="true"] {
+  border-color: rgba(0, 240, 255, 0.2);
+  box-shadow: inset 0 0 20px rgba(0, 240, 255, 0.03), 0 0 20px rgba(0, 240, 255, 0.04);
+}
+
+@keyframes sci-fi-glow {
+  0%, 100% { box-shadow: 0 0 6px rgba(0, 240, 255, 0.08); }
+  50% { box-shadow: 0 0 14px rgba(0, 240, 255, 0.15); }
+}
+
+/* ═══════════════════════════════════════════════════════════════
+   Vault / Obsidian Markdown — Rich Formatting
+   ═══════════════════════════════════════════════════════════════ */
+
+.callout-block {
+  margin: 12px 0;
+  border-radius: 12px;
+  border-left: 3px solid var(--theme-accent);
+  overflow: hidden;
+  background: var(--theme-accent-subtle);
+}
+.callout-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  font-size: 13px;
+  font-weight: 600;
+  border-bottom: 1px solid transparent;
+}
+.callout-icon { font-size: 14px; line-height: 1; }
+.callout-body {
+  padding: 8px 12px;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--theme-text);
+}
+.callout-body p { margin: 4px 0; }
+.callout-body p:first-child { margin-top: 0; }
+.callout-body p:last-child { margin-bottom: 0; }
+
+.callout-block[data-callout="note"] {
+  background: rgba(108, 140, 255, 0.06);
+  border-left-color: var(--theme-accent);
+}
+.callout-block[data-callout="note"] .callout-title {
+  background: rgba(108, 140, 255, 0.10);
+  color: var(--theme-accent);
+  border-bottom-color: rgba(108, 140, 255, 0.12);
+}
+.callout-block[data-callout="info"] {
+  background: rgba(0, 184, 255, 0.06);
+  border-left-color: #00b8ff;
+}
+.callout-block[data-callout="info"] .callout-title {
+  background: rgba(0, 184, 255, 0.10);
+  color: #00b8ff;
+  border-bottom-color: rgba(0, 184, 255, 0.12);
+}
+.callout-block[data-callout="tip"] {
+  background: rgba(0, 200, 83, 0.06);
+  border-left-color: #00c853;
+}
+.callout-block[data-callout="tip"] .callout-title {
+  background: rgba(0, 200, 83, 0.10);
+  color: #00c853;
+  border-bottom-color: rgba(0, 200, 83, 0.12);
+}
+.callout-block[data-callout="warning"] {
+  background: rgba(255, 152, 0, 0.06);
+  border-left-color: #ff9800;
+}
+.callout-block[data-callout="warning"] .callout-title {
+  background: rgba(255, 152, 0, 0.10);
+  color: #ff9800;
+  border-bottom-color: rgba(255, 152, 0, 0.12);
+}
+.callout-block[data-callout="danger"],
+.callout-block[data-callout="caution"] {
+  background: rgba(255, 82, 82, 0.06);
+  border-left-color: #ff5252;
+}
+.callout-block[data-callout="danger"] .callout-title,
+.callout-block[data-callout="caution"] .callout-title {
+  background: rgba(255, 82, 82, 0.10);
+  color: #ff5252;
+  border-bottom-color: rgba(255, 82, 82, 0.12);
+}
+.callout-block[data-callout="important"] {
+  background: rgba(156, 39, 176, 0.06);
+  border-left-color: #9c27b0;
+}
+.callout-block[data-callout="important"] .callout-title {
+  background: rgba(156, 39, 176, 0.10);
+  color: #9c27b0;
+  border-bottom-color: rgba(156, 39, 176, 0.12);
+}
+.callout-block[data-callout="question"] {
+  background: rgba(0, 188, 212, 0.06);
+  border-left-color: #00bcd4;
+}
+.callout-block[data-callout="question"] .callout-title {
+  background: rgba(0, 188, 212, 0.10);
+  color: #00bcd4;
+  border-bottom-color: rgba(0, 188, 212, 0.12);
+}
+.callout-block[data-callout="success"] {
+  background: rgba(76, 175, 80, 0.06);
+  border-left-color: #4caf50;
+}
+.callout-block[data-callout="success"] .callout-title {
+  background: rgba(76, 175, 80, 0.10);
+  color: #4caf50;
+  border-bottom-color: rgba(76, 175, 80, 0.12);
+}
+.callout-block[data-callout="abstract"] {
+  background: rgba(0, 188, 212, 0.06);
+  border-left-color: #00bcd4;
+}
+.callout-block[data-callout="abstract"] .callout-title {
+  background: rgba(0, 188, 212, 0.10);
+  color: #00bcd4;
+  border-bottom-color: rgba(0, 188, 212, 0.12);
+}
+.callout-block[data-callout="failure"] {
+  background: rgba(244, 67, 54, 0.06);
+  border-left-color: #f44336;
+}
+.callout-block[data-callout="failure"] .callout-title {
+  background: rgba(244, 67, 54, 0.10);
+  color: #f44336;
+  border-bottom-color: rgba(244, 67, 54, 0.12);
+}
+.callout-block[data-callout="example"] {
+  background: rgba(156, 39, 176, 0.06);
+  border-left-color: #9c27b0;
+}
+.callout-block[data-callout="example"] .callout-title {
+  background: rgba(156, 39, 176, 0.10);
+  color: #9c27b0;
+  border-bottom-color: rgba(156, 39, 176, 0.12);
+}
+.callout-block[data-callout="quote"] {
+  background: rgba(158, 158, 158, 0.06);
+  border-left-color: #9e9e9e;
+}
+.callout-block[data-callout="quote"] .callout-title {
+  background: rgba(158, 158, 158, 0.10);
+  color: #9e9e9e;
+  border-bottom-color: rgba(158, 158, 158, 0.12);
+}
+
+.obsidian-highlight {
+  background: rgba(255, 235, 59, 0.35);
+  color: var(--theme-text);
+  padding: 1px 4px;
+  border-radius: 3px;
+}
+
+.obsidian-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 1px 8px;
+  border-radius: 9999px;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--theme-accent);
+  background: rgba(108, 140, 255, 0.08);
+  border: 1px solid rgba(108, 140, 255, 0.15);
+}
+
+.wiki-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 6px;
+  border-radius: 6px;
+  font-size: inherit;
+  color: var(--theme-accent);
+  background: rgba(108, 140, 255, 0.06);
+  border: 1px solid rgba(108, 140, 255, 0.15);
+  text-decoration: none;
+  transition: all 0.15s ease;
+  cursor: pointer;
+}
+.wiki-link:hover {
+  background: rgba(108, 140, 255, 0.12);
+  border-color: rgba(108, 140, 255, 0.3);
+}
+
+.vault-markdown {
+  line-height: 1.75;
+  color: var(--theme-text);
+}
+.vault-markdown h1 {
+  font-size: 1.5rem;
+  font-weight: 700;
+  margin-top: 1.5rem;
+  margin-bottom: 0.5rem;
+  padding-bottom: 0.25rem;
+  border-bottom: 1px solid var(--theme-border);
+}
+.vault-markdown h2 {
+  font-size: 1.25rem;
+  font-weight: 700;
+  margin-top: 1.25rem;
+  margin-bottom: 0.5rem;
+}
+.vault-markdown h3 {
+  font-size: 1.1rem;
+  font-weight: 600;
+  margin-top: 1rem;
+  margin-bottom: 0.25rem;
+}
+.vault-markdown h4 {
+  font-size: 1rem;
+  font-weight: 600;
+  margin-top: 0.75rem;
+  margin-bottom: 0.25rem;
+}
+.vault-markdown h5 {
+  font-size: 0.9rem;
+  font-weight: 500;
+  margin-top: 0.5rem;
+  margin-bottom: 0.25rem;
+  color: var(--theme-muted);
+}

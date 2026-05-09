@@ -1,0 +1,165 @@
+import { useState, useEffect, useCallback } from 'react'
+import { DndContext, DragOverlay, PointerSensor, useSensor, useSensors } from '@dnd-kit/core'
+import { useTasksStore } from '../stores/tasksStore'
+import { useAgentsStore } from '../stores/agentsStore'
+import { COLUMNS, type Task, type TaskStatus } from '../types/multiagent'
+import TaskColumn from './TaskColumn'
+import TaskCard from './TaskCard'
+import TaskForm from './TaskForm'
+import { Plus, Search } from 'lucide-react'
+import { useToastStore } from '../stores/toastStore'
+
+export default function TaskBoard() {
+  const { tasks, moveTask, createTask, updateTask, deleteTask, fetchFromBridge } = useTasksStore()
+  const { getAgentsByProfile, updateAgentStatus, updateAgentTask } = useAgentsStore()
+  const addToast = useToastStore(s => s.addToast)
+  const [activeTask, setActiveTask] = useState<Task | null>(null)
+  const [showForm, setShowForm] = useState(false)
+  const [editingTask, setEditingTask] = useState<Task | null>(null)
+  const [filterStatus, setFilterStatus] = useState<TaskStatus | 'all'>('all')
+  const [searchQuery, setSearchQuery] = useState('')
+
+  // Filter tasks by status and search
+  const filteredTasks = tasks.filter(t => {
+    if (filterStatus !== 'all' && t.status !== filterStatus) return false
+    if (!searchQuery.trim()) return true
+    const q = searchQuery.toLowerCase()
+    return t.title.toLowerCase().includes(q) || (t.description || '').toLowerCase().includes(q) || (t.assignee_profile || '').toLowerCase().includes(q)
+  })
+
+  // Fetch real tasks from bridge on mount
+  useEffect(() => {
+    fetchFromBridge()
+  }, [fetchFromBridge])
+
+  // Sync agent status when tasks change status
+  const syncAgentAssignment = useCallback((taskId: string, newStatus: TaskStatus, assignee?: string) => {
+    if (!assignee) return
+    const profileAgents = getAgentsByProfile(assignee)
+    if (profileAgents.length === 0) return
+    const targetAgent = profileAgents[0] // use first matching agent
+
+    if (newStatus === 'in_progress') {
+      updateAgentStatus(targetAgent.id, 'busy')
+      updateAgentTask(targetAgent.id, taskId)
+    } else if (newStatus === 'done' || newStatus === 'review') {
+      updateAgentStatus(targetAgent.id, 'idle')
+      updateAgentTask(targetAgent.id, undefined)
+    }
+  }, [getAgentsByProfile, updateAgentStatus, updateAgentTask])
+
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 5 } })
+  )
+
+  const handleDragStart = (event: any) => {
+    const task = tasks.find(t => t.id === event.active.id)
+    if (task) setActiveTask(task)
+  }
+
+  const handleDragEnd = (event: any) => {
+    setActiveTask(null)
+    const { active, over } = event
+    if (!over) return
+    const taskId = String(active.id)
+    const targetCol = String(over.data?.current?.column || over.id)
+    if (targetCol && taskId !== targetCol) {
+      const task = tasks.find(t => t.id === taskId)
+      moveTask(taskId, targetCol as TaskStatus)
+      syncAgentAssignment(taskId, targetCol as TaskStatus, task?.assignee_profile)
+    }
+  }
+
+  const totalTasks = tasks.length
+  const statusCounts = COLUMNS.reduce((acc, col) => {
+    acc[col.id] = tasks.filter(t => t.status === col.id).length
+    return acc
+  }, {} as Record<string, number>)
+
+  return (
+    <div className="h-full flex flex-col bg-[var(--bg-primary)]">
+      {/* Header bar */}
+      <div className="flex items-center justify-between px-4 py-2 border-b border-[var(--border)] shrink-0">
+        <div className="flex items-center gap-3">
+          <h1 className="text-sm font-medium text-[var(--text-primary)]">Task Board</h1>
+          <span className="text-[11px] text-[var(--text-muted)]">{totalTasks} tasks</span>
+        </div>
+        <div className="flex items-center gap-2">
+          {/* Search */}
+          <div className="flex items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--bg-secondary)] px-2 py-1">
+            <Search className="w-3 h-3 text-[var(--text-muted)]" />
+            <input value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search tasks..." className="w-32 bg-transparent text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none" />
+          </div>
+          {(['all', ...COLUMNS.map(c => c.id)] as const).map((s) => (
+            <button key={s}
+              onClick={() => setFilterStatus(s)}
+              className={`px-2 py-1 rounded text-[11px] font-medium transition-colors ${
+                filterStatus === s
+                  ? 'bg-[var(--accent)] text-white'
+                  : 'text-[var(--text-muted)] hover:text-[var(--text-secondary)]'
+              }`}>
+              {s === 'all' ? `All (${totalTasks})` : `${s.replace('_', ' ')} (${statusCounts[s] || 0})`}
+            </button>
+          ))}
+          <button onClick={() => setShowForm(true)}
+            className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[var(--accent)] text-white text-xs font-medium hover:bg-[var(--accent-hover)] transition-colors">
+            <Plus className="w-3 h-3" /> Add Task
+          </button>
+        </div>
+      </div>
+
+      <DndContext sensors={sensors} onDragStart={handleDragStart} onDragEnd={handleDragEnd}>
+        <div className="flex-1 overflow-x-auto flex gap-3 p-3">
+          {COLUMNS.map((col) => {
+            const colTasks = filteredTasks
+              .filter(t => t.status === col.id)
+              .sort((a, b) => a.order - b.order)
+            return <TaskColumn key={col.id} column={col} tasks={colTasks}
+              onEdit={setEditingTask}
+              onDelete={(task) => {
+                if (window.confirm(`Delete "${task.title}"?`)) {
+                  deleteTask(task.id)
+                  addToast('Task archived', 'success')
+                }
+              }} />
+          })}
+        </div>
+        <DragOverlay>
+          {activeTask ? <div className="opacity-80"><TaskCard task={activeTask} isDragging /></div> : null}
+        </DragOverlay>
+      </DndContext>
+
+      {showForm && (
+        <TaskForm
+          onSubmit={(data) => {
+            createTask(data).then((taskId) => {
+              if (taskId) {
+                addToast('Task created', 'success')
+                if (data.assignee_profile && data.status === 'in_progress') {
+                  syncAgentAssignment(taskId, 'in_progress', data.assignee_profile)
+                }
+              } else {
+                addToast('Failed to create task on server (created locally)', 'error')
+              }
+            })
+            setShowForm(false)
+          }}
+          onClose={() => setShowForm(false)}
+        />
+      )}
+
+      {editingTask && (
+        <TaskForm
+          initial={editingTask}
+          onSubmit={(data) => {
+            updateTask(editingTask.id, data)
+            addToast('Task updated', 'success')
+            setEditingTask(null)
+          }}
+          onClose={() => setEditingTask(null)}
+        />
+      )}
+    </div>
+  )
+}

@@ -1,0 +1,366 @@
+import { useState, useRef, useCallback, useEffect } from 'react'
+import { Send, Square, Paperclip, Mic, MicOff, File, X, Loader2 } from 'lucide-react'
+import { useChatStore } from '../stores/chatStore'
+import ModelSelector from './ModelSelector'
+import { AudioCapture, SpeechToText, isSpeechSupported, transcribeWithBridge, transcribeWithWhisper } from '../lib/audio'
+import { blobToBase64 } from '../lib/audio-persist'
+
+interface PendingFile {
+  name: string
+  size: number
+  type: string
+}
+
+export default function ChatInput() {
+  const activeSessionId = useChatStore(s => s.activeSessionId)
+  const streamingBySession = useChatStore(s => s.streamingBySession)
+  const send = useChatStore(s => s.send)
+  const stopStreaming = useChatStore(s => s.stopStreaming)
+  const isStreaming = activeSessionId ? streamingBySession[activeSessionId]?.isStreaming ?? false : false
+
+  const [input, setInput] = useState('')
+  const [pendingFiles, setPendingFiles] = useState<PendingFile[]>([])
+  const [isDragOver, setIsDragOver] = useState(false)
+  const textareaRef = useRef<HTMLTextAreaElement>(null)
+  const fileInputRef = useRef<HTMLInputElement>(null)
+
+  // Recording state
+  const [isRecording, setIsRecording] = useState(false)
+  const [isTranscribing, setIsTranscribing] = useState(false)
+  const [recordingDuration, setRecordingDuration] = useState(0)
+  const [recordingError, setRecordingError] = useState<string | null>(null)
+  const captureRef = useRef<AudioCapture | null>(null)
+  const sttRef = useRef<SpeechToText | null>(null)
+  const durationIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null)
+  const startTimeRef = useRef(0)
+  const transcribedTextRef = useRef('')
+
+  const handleSend = () => {
+    if ((!input.trim() && pendingFiles.length === 0)) return
+    let text = input.trim()
+    if (pendingFiles.length > 0) {
+      const fileInfo = pendingFiles.map(f => `[Attached: ${f.name} (${(f.size / 1024).toFixed(1)}KB)]`).join('\n')
+      text = text ? `${fileInfo}\n\n${text}` : fileInfo
+    }
+    if (isStreaming) {
+      stopStreaming()
+      setTimeout(() => send(text), 100)
+    } else {
+      send(text)
+    }
+    setInput('')
+    setPendingFiles([])
+    if (textareaRef.current) textareaRef.current.style.height = 'auto'
+  }
+
+  const handleKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault()
+      handleSend()
+    }
+  }
+
+  const autoResize = (el: HTMLTextAreaElement) => {
+    el.style.height = 'auto'
+    el.style.height = Math.min(el.scrollHeight, 200) + 'px'
+  }
+
+  const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files || [])
+    const newFiles: PendingFile[] = files.map((f) => ({
+      name: f.name,
+      size: f.size,
+      type: f.type,
+    }))
+    setPendingFiles((prev) => [...prev, ...newFiles].slice(0, 5))
+    if (fileInputRef.current) fileInputRef.current.value = ''
+  }
+
+  const removeFile = (index: number) => {
+    setPendingFiles((prev) => prev.filter((_, i) => i !== index))
+  }
+
+  const formatDuration = (s: number) => {
+    const m = Math.floor(s / 60)
+    const sec = s % 60
+    return `${m}:${sec.toString().padStart(2, '0')}`
+  }
+
+  const handleSpeechResult = useCallback((text: string, isFinal: boolean) => {
+    if (isFinal) {
+      transcribedTextRef.current += ' ' + text
+    } else {
+      transcribedTextRef.current = text
+    }
+  }, [])
+
+  const handleSpeechError = useCallback((err: string) => {
+    setRecordingError(err)
+  }, [])
+
+  const startRecording = useCallback(async () => {
+    setRecordingError(null)
+    setRecordingDuration(0)
+    transcribedTextRef.current = ''
+    setIsRecording(true)
+    startTimeRef.current = Date.now()
+
+    captureRef.current = new AudioCapture()
+    await captureRef.current.startRecording()
+
+    if (isSpeechSupported()) {
+      sttRef.current = new SpeechToText(handleSpeechResult, handleSpeechError)
+      sttRef.current.start()
+    }
+
+    durationIntervalRef.current = setInterval(() => {
+      setRecordingDuration(Math.floor((Date.now() - startTimeRef.current) / 1000))
+    }, 1000)
+  }, [handleSpeechResult, handleSpeechError])
+
+  const stopRecording = useCallback(async () => {
+    if (durationIntervalRef.current) {
+      clearInterval(durationIntervalRef.current)
+      durationIntervalRef.current = null
+    }
+    setIsRecording(false)
+    setIsTranscribing(true)
+
+    const speechText = transcribedTextRef.current.trim()
+    if (sttRef.current) {
+      sttRef.current.stop()
+      sttRef.current = null
+    }
+
+    let apiText = ''
+    let audioUrl = ''
+    let audioData = ''
+    if (captureRef.current) {
+      const blob = await captureRef.current.stopRecording()
+      captureRef.current = null
+      if (blob) {
+        audioUrl = URL.createObjectURL(blob)
+        audioData = await blobToBase64(blob)
+        try {
+          apiText = await transcribeWithBridge(blob)
+        } catch (e) {
+          console.warn('Local Whisper failed, trying OpenAI Whisper:', e)
+          const whisperKey = import.meta.env.VITE_OPENAI_API_KEY
+          if (whisperKey) {
+            try {
+              apiText = await transcribeWithWhisper(blob, whisperKey)
+            } catch (e2) {
+              console.warn('OpenAI Whisper also failed, falling back to Web Speech:', e2)
+            }
+          }
+        }
+      }
+    }
+
+    const finalText = apiText || speechText
+    if (finalText) {
+      send(finalText, { audioUrl, audioData })
+    } else if (!isSpeechSupported()) {
+      setRecordingError('Speech recognition not supported in this browser. Try Chrome or Edge, or set VITE_OPENAI_API_KEY in .env for Whisper transcription.')
+    } else {
+      setRecordingError('Could not transcribe audio — no speech detected. Try speaking louder or closer to the mic, or set VITE_OPENAI_API_KEY in .env for Whisper API transcription.')
+    }
+
+    setIsTranscribing(false)
+    setRecordingDuration(0)
+    transcribedTextRef.current = ''
+  }, [send])
+
+  const cancelRecording = useCallback(async () => {
+    if (durationIntervalRef.current) {
+      clearInterval(durationIntervalRef.current)
+      durationIntervalRef.current = null
+    }
+    if (sttRef.current) {
+      sttRef.current.stop()
+      sttRef.current = null
+    }
+    if (captureRef.current) {
+      try {
+        const blob = await captureRef.current.stopRecording()
+        if (blob) URL.revokeObjectURL(URL.createObjectURL(blob))
+      } catch { /* ignore */ }
+      captureRef.current = null
+    }
+    setIsRecording(false)
+    setIsTranscribing(false)
+    setRecordingDuration(0)
+    setRecordingError(null)
+    transcribedTextRef.current = ''
+  }, [])
+
+  const toggleRecording = useCallback(async () => {
+    if (isRecording || isTranscribing) {
+      await stopRecording()
+    } else {
+      await startRecording()
+    }
+  }, [isRecording, isTranscribing, startRecording, stopRecording])
+
+  useEffect(() => {
+    return () => {
+      if (durationIntervalRef.current) clearInterval(durationIntervalRef.current)
+      if (captureRef.current) captureRef.current.destroy()
+      if (sttRef.current) sttRef.current.destroy()
+    }
+  }, [])
+
+  return (
+    <div className="px-4 py-3 bg-gradient-to-t from-[var(--theme-bg)] via-[var(--theme-bg)] to-transparent">
+      {/* File chips */}
+      {pendingFiles.length > 0 && (
+        <div className="flex flex-wrap gap-1.5 mb-2">
+          {pendingFiles.map((file, i) => (
+            <div key={i} className="flex items-center gap-1.5 px-2.5 py-1 rounded-xl glass-card text-xs text-[var(--text-secondary)]">
+              <File className="w-3 h-3 text-[var(--accent)] shrink-0" />
+              <span className="truncate max-w-[140px]">{file.name}</span>
+              <span className="text-[10px] text-[var(--text-muted)]">({(file.size / 1024).toFixed(1)}KB)</span>
+              <button
+                onClick={() => removeFile(i)}
+                className="p-0.5 rounded hover:text-[var(--danger)] hover:bg-[var(--danger)]/10 transition-colors ml-0.5"
+                title="Remove file"
+              >
+                <X className="w-3 h-3" />
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+
+      <div className={`flex items-end gap-2 rounded-xl border px-3 py-2 transition-all ${
+        isRecording
+          ? 'bg-[var(--danger)]/10 border-[var(--danger)]'
+          : 'glass-panel border-white/30 dark:border-white/10 shadow-lg shadow-primary/5'
+      }`}>
+        {/* Attach file */}
+        <button
+          onClick={() => fileInputRef.current?.click()}
+          disabled={isRecording || isTranscribing}
+          className={`p-1.5 rounded-lg transition-colors ${
+            isRecording
+              ? 'text-[var(--danger)]/50'
+              : 'hover:bg-white/50 dark:hover:bg-white/10 text-[var(--text-muted)] hover:text-[var(--text-secondary)]'
+          }`}
+          title="Attach file"
+        >
+          <Paperclip className="w-4 h-4" />
+        </button>
+        <input
+          ref={fileInputRef}
+          type="file"
+          multiple
+          className="hidden"
+          onChange={handleFileSelect}
+        />
+
+        {/* Model selector */}
+        <ModelSelector />
+
+        {/* Mic button */}
+        {isTranscribing ? (
+          <div className="p-1.5 rounded-lg text-[var(--accent)]">
+            <Loader2 className="w-4 h-4 animate-spin" />
+          </div>
+        ) : (
+          <button
+            onClick={toggleRecording}
+            className={`p-1.5 rounded-lg transition-colors ${
+              isRecording
+                ? 'recording-pulse bg-[var(--danger)] text-white'
+                : 'hover:bg-white/50 dark:hover:bg-white/10 text-[var(--text-muted)] hover:text-[var(--text-secondary)]'
+            }`}
+            title={isRecording ? 'Stop recording' : 'Voice input'}
+          >
+            {isRecording ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
+          </button>
+        )}
+
+        {/* Recording indicator */}
+        {isRecording && (
+          <div className="flex items-center gap-2 flex-1 min-w-0">
+            <div className="recording-wave flex items-end gap-[2px] h-5">
+              {[...Array(7)].map((_, i) => (
+                <span key={i} className="w-[3px] bg-[var(--danger)] rounded-full" />
+              ))}
+            </div>
+            <span className="text-xs font-mono text-[var(--danger)] shrink-0">
+              {formatDuration(recordingDuration)}
+            </span>
+            <span className="text-[10px] text-[var(--danger)]/70 hidden sm:inline truncate">
+              Tap mic again to stop
+            </span>
+          </div>
+        )}
+
+        {/* Recording error */}
+        {recordingError && !isRecording && (
+          <span className="text-[10px] text-[var(--danger)] flex-1 truncate">{recordingError}</span>
+        )}
+
+        {/* Text input */}
+        {!isRecording && (
+          <textarea
+            ref={textareaRef}
+            value={input}
+            onChange={(e) => {
+              setInput(e.target.value)
+              autoResize(e.target)
+            }}
+            onKeyDown={handleKeyDown}
+            placeholder="Message Hermes... (or drop files here)"
+            rows={1}
+            className="flex-1 bg-transparent border-none outline-none text-sm text-[var(--text-primary)] placeholder-[var(--text-muted)] resize-none max-h-[200px] py-1 font-sans"
+          />
+        )}
+
+        {/* Send / Stop / Cancel buttons */}
+        {isRecording ? (
+          <>
+            <button
+              onClick={toggleRecording}
+              className="px-2 py-1.5 rounded-lg bg-[var(--danger)] text-white hover:opacity-80 transition-opacity text-xs font-medium flex items-center gap-1"
+              title="Stop and send"
+            >
+              <Square className="w-3.5 h-3.5" /> Send
+            </button>
+            <button
+              onClick={cancelRecording}
+              className="p-1.5 rounded-lg bg-[var(--bg-secondary)] text-[var(--text-muted)] hover:text-[var(--danger)] hover:bg-[var(--danger)]/10 transition-colors"
+              title="Cancel recording"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </>
+        ) : isStreaming ? (
+          <button
+            onClick={() => stopStreaming()}
+            className="p-1.5 rounded-lg bg-[var(--danger)] text-white hover:opacity-80 transition-opacity"
+            title="Stop generating"
+          >
+            <Square className="w-4 h-4" />
+          </button>
+        ) : (
+          <button
+            onClick={handleSend}
+            disabled={!input.trim() && pendingFiles.length === 0}
+            className="p-1.5 rounded-lg bg-gradient-to-r from-[var(--accent)] to-[var(--accent-hover)] text-white hover:opacity-90 disabled:opacity-40 disabled:cursor-not-allowed transition-all liquid-inner-shadow shadow-md shadow-[var(--accent)]/20 active:scale-95"
+            title="Send message"
+          >
+            <Send className="w-4 h-4" />
+          </button>
+        )}
+      </div>
+
+      <p className="text-[10px] text-[var(--text-muted)] mt-1.5 px-1">
+        {isRecording
+          ? 'Recording... tap the red mic button to stop and send'
+          : 'Hermes may make mistakes. Verify important information.'}
+      </p>
+    </div>
+  )
+}

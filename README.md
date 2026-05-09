@@ -1,0 +1,222 @@
+# Hermes Express
+
+A desktop UI for [Hermes Agent](https://hermes-agent.nousresearch.com) — chat with your AI agents, manage tasks, browse your Obsidian vault, and monitor your Hermes stack.
+
+Built with React + TypeScript + Vite, backed by a Python bridge server, and optionally packaged as a Tauri desktop app.
+
+![Screenshot](https://raw.githubusercontent.com/nousresearch/hermes-express/main/.github/screenshot.png)
+
+## Features
+
+- **Chat** — Full chat interface with streaming, tool call display, and per-session model selection
+- **Agent Pool** — Manage Hermes agent profiles, change models, monitor status
+- **Task Board** — Kanban board backed by Hermes native tasks (drag & drop, create, edit, delete)
+- **Cron Jobs** — Schedule and manage recurring Hermes tasks from the UI
+- **Obsidian Vault** — Browse and search notes directly from Hermes Express
+- **Swarm Debates** — Run multi-agent debates with configurable profiles and rounds
+- **Dashboard** — Live system overview with metrics, models, agents, and event log
+- **Model Catalog** — 20+ models from OpenAI Codex and OpenCode Go providers
+- **Desktop App** — Optional Tauri build for a native window experience
+
+## Prerequisites
+
+- **Node.js** 20+ and npm
+- **Python** 3.10+
+- **Hermes Agent** running ([install guide](https://hermes-agent.nousresearch.com/docs/getting-started/installation))
+- **Hermes Gateway** running on port 8642 (`hermes gateway run`)
+
+### Optional
+
+- An Obsidian vault for vault browsing features
+- Tauri CLI (`cargo install tauri-cli`) for desktop builds
+- OpenAI Codex or OpenCode Go subscription for additional models
+
+## Quick Start
+
+### Option 1: One-command setup (recommended)
+
+```bash
+bash setup.sh
+```
+
+This will check prerequisites, install dependencies, configure your environment, and build the project. Then:
+
+```bash
+# Start the Hermes Gateway (in one terminal)
+hermes gateway run
+
+# Start Hermes Express (in another terminal)
+npm run dev
+```
+
+Open http://localhost:5173 in your browser.
+
+### Option 2: Manual setup
+
+```bash
+# 1. Clone the repo
+git clone https://github.com/nousresearch/hermes-express.git
+cd hermes-express
+
+# 2. Install dependencies
+npm install
+
+# 3. Configure environment
+cp .env.example .env
+# Edit .env with your settings (API key, vault path)
+
+# 4. Make sure Hermes Gateway is running
+hermes gateway run
+
+# 5. Start the development server
+npm run dev
+```
+
+Open http://localhost:5173 in your browser.
+
+### Option 3: Let Hermes do it (AI-friendly)
+
+If you have Hermes Agent running, just tell it:
+
+> "Install and set up Hermes Express from this repository"
+
+The AI agent will read `CLAUDE.md` and follow the setup steps automatically.
+
+### How it works
+
+The command `npm run dev` automatically starts both:
+- The **bridge server** (Python) on port 8643
+- The **Vite dev server** (React) on port 5173
+
+## Configuration
+
+### Environment Variables
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `VITE_HERMES_API_KEY` | (empty) | Gateway API key from `~/hermes-data/.env` |
+| `VITE_OBSIDIAN_VAULT_PATH` | `~/Documents/Obsidian Vault` | Path to your Obsidian vault |
+| `HERMES_GATEWAY_BASE` | `http://127.0.0.1:8642` | Gateway URL for the bridge server |
+| `HERMES_EXPRESS_DB` | `~/hermes-data/hermes-express.db` | SQLite database path |
+| `HERMES_VAULT_PATH` | (empty) | Override vault path for the bridge |
+
+### Settings Panel
+
+Open Settings (Ctrl+8) to configure:
+- **Theme** — Dark, Light, or SciFi mode
+- **Connection** — API endpoint and key
+- **Vault Path** — Obsidian vault location
+- **Default Model** — Model for new chat sessions
+- **Chat Width** — Normal (900px), Wide (1200px), or Full
+
+## Architecture
+
+```
+┌─────────────────────────────────────────────────┐
+│                   Browser / Tauri                │
+│  ┌─────────┐ ┌──────────┐ ┌──────┐ ┌─────────┐ │
+│  │  Chat   │ │Dashboard │ │Tasks │ │  Vault  │ │
+│  │   UI    │ │   UI     │ │ UI   │ │   UI    │ │
+│  └────┬────┘ └────┬─────┘ └──┬───┘ └────┬────┘ │
+│       │           │          │           │       │
+│  ┌────┴───────────┴──────────┴───────────┴────┐ │
+│  │          Zustand Stores (8 stores)         │ │
+│  └────────────────┬───────────────────────────┘ │
+│                   │                              │
+│  ┌────────────────┴───────────────────────────┐ │
+│  │     API Clients (api.ts, appApi.ts,        │ │
+│  │     bridge.ts, dashboard.ts, cron.ts)      │ │
+│  └────────────────┬───────────────────────────┘ │
+└───────────────────┼─────────────────────────────┘
+                    │
+         ┌──────────┴──────────┐
+         │  Vite Proxy (:5173)  │
+         ├──────────┬──────────┤
+         │  /api/*  │ /bridge/*│
+         └────┬─────┴────┬─────┘
+              │          │
+    ┌─────────▼─┐  ┌────▼────────┐
+    │  Hermes   │  │  Bridge     │
+    │  Gateway  │  │  Server     │
+    │  (:8642)  │  │  (:8643)    │
+    └─────┬─────┘  └────┬────────┘
+          │             │
+    ┌─────▼─────┐  ┌────▼────────┐
+    │  Hermes   │  │  SQLite DB  │
+    │  Agent    │  │  (sessions, │
+    │  CLI      │  │   runs,     │
+    └───────────┘  │   events)   │
+                   └─────────────┘
+```
+
+## Desktop Build (Tauri)
+
+```bash
+# Install Tauri dependencies (Ubuntu/Debian)
+sudo apt-get install libwebkit2gtk-4.1-dev build-essential curl wget file libssl-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev
+
+# Build the desktop app
+npm run tauri build
+```
+
+The desktop app provides:
+- Native window with system tray
+- Menu bar with keyboard shortcuts
+- Direct localhost connections (no proxy needed)
+- Window state persistence
+
+## Keyboard Shortcuts
+
+| Shortcut | Action |
+|----------|--------|
+| Ctrl+1 | Chat |
+| Ctrl+2 | Task Board |
+| Ctrl+3 | Agent Pool |
+| Ctrl+4 | Swarm Debates |
+| Ctrl+5 | Cron Jobs |
+| Ctrl+6 | Vault Browser |
+| Ctrl+7 | Dashboard |
+| Ctrl+8 | Settings |
+| Ctrl+B | Toggle sidebar |
+| Ctrl+N | Start new chat |
+| Ctrl+K | Search sessions |
+| Shift+E | Emergency panel |
+
+## Development
+
+```bash
+# Type check
+npm run build
+
+# Lint
+npm run lint
+
+# Dev server (starts bridge + Vite)
+npm run dev
+```
+
+## Tech Stack
+
+| Layer | Technology |
+|-------|-----------|
+| Frontend | React 19, TypeScript 6, Vite 8 |
+| State | Zustand 5 |
+| Styling | Tailwind CSS 4 |
+| Icons | Lucide React |
+| Markdown | react-markdown, rehype, remark |
+| Diagrams | Mermaid, Cytoscape |
+| Drag & Drop | dnd-kit |
+| Animations | Motion |
+| Desktop | Tauri v2 |
+| Backend | Python 3, SQLite |
+| Gateway | Hermes Agent |
+
+## Related Projects
+
+- [Hermes Agent](https://hermes-agent.nousresearch.com) — The AI agent platform
+- [Hermes Workspace](https://github.com/nousresearch/hermes-workspace) — Alternative web UI
+- [Hermes WebUI](https://github.com/nousresearch/hermes-webui) — Browser-based interface
+
+## License
+
+MIT
