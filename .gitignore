@@ -42,3 +42,9 @@ venv/
 
 # Bridge database
 hermes-express.db
+
+# Hermes internal files (personal)
+.hermes/
+.lazyweb/
+hermes-start.sh
+start-hermes.sh
