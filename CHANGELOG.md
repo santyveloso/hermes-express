@@ -1,6 +1,43 @@
 # Changelog
 
-## v0.5.0 (2026-05-09) — First Stable Release
+## v0.5.1 (2026-05-09) — Priority 1 WebUI Features
+
+### i18n System
+- i18n setup with `t()` helper, English + European Portuguese (PT-PT)
+- `src/lib/i18n.ts` with 200+ keys covering all UI chrome
+- Locale auto-detection from `navigator.language`, persisted to localStorage
+- Language selector in Settings panel (English / Português)
+- `I18nProvider` component syncs locale changes across the app
+- Zustand settingsStore extended with `locale` field
+
+### Offline Banner & Auto-Reconnect
+- `OfflineBanner` component — `/v1/status` health probe every 3s
+- Shows "Connection lost" banner after 2 consecutive failures
+- "Retry now" button for manual reconnection
+- `onBridgeReconnect()` event emitter for cross-component notifications
+- Slide-down CSS animation
+- TaskBoard re-fetches when bridge recovers
+
+### Kanban Drag-Drop Cleanup
+- New `set_task_kanban_status()` in bridge.py — handles claim fields cleanup
+- Moving OFF `running` → clears `claim_lock`, `claim_expires`, `worker_pid`, `current_run_id`
+- Moving INTO `running` → rejected with 400 (use kanban claim instead)
+- Updates both kanban.db `tasks.status` AND task_results `display_status`
+- Closes active app_runs when leaving running state
+- WebUI-compatible status transition semantics
+
+### Kanban Smart Polling (instead of SSE)
+- New `GET /v1/kanban/events?since=<event_id>` endpoint
+- Queries kanban.db `task_events` table — returns only new events
+- Returns `{changed, latest_event_id}` — lightweight smart poll
+- Frontend polls every 3s instead of full board every 5s
+- Only re-fetches full board when `changed=true`
+- Azure SQLite-backed, uses same DB as Hermes agent — zero sync issues
+
+### Build
+- 6 new files, 8 modified
+- Python bridge compiles clean, TypeScript strict build passes
+- 0 warnings (pre-existing INEFFECTIVE_DYNAMIC_IMPORT for bridge.ts only)
 
 ### Task Board & Kanban Overhaul
 

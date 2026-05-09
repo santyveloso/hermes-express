@@ -1,7 +1,8 @@
-import { useEffect, useState, useCallback } from 'react'
+import { useEffect, useState, useCallback, useRef, type ErrorInfo } from 'react'
 import { healthCheck } from './lib/api'
 import { useChatStore } from './stores/chatStore'
 import { useSettingsStore } from './stores/settingsStore'
+import { AnimatePresence } from 'framer-motion'
 import SessionSidebar from './components/SessionSidebar'
 import ResizableHandle from './components/ResizableHandle'
 import TopBar from './components/TopBar'
@@ -16,9 +17,11 @@ import CronJobs from './components/CronJobs'
 import SwarmView from './components/SwarmView'
 import SettingsPanel from './components/SettingsPanel'
 import EmergencyPanel from './components/EmergencyPanel'
+import I18nProvider from './components/I18nProvider'
 import ChangeLog from './components/ChangeLog'
 import ErrorBoundary from './components/ErrorBoundary'
 import ToastContainer from './components/ToastContainer'
+import OfflineBanner from './components/OfflineBanner'
 import ShortcutsGuide from './components/ShortcutsGuide'
 import { WifiOff, Mic, AlertTriangle } from 'lucide-react'
 
@@ -162,6 +165,8 @@ export default function App() {
   }
 
   return (
+    <I18nProvider>
+    <OfflineBanner />
     <div className="h-full flex">
       <SessionSidebar activeView={activeView} onViewChange={setActiveView} onSendToChat={handleSendToChat}
         collapsed={sidebarCollapsed} onToggleCollapse={() => setSidebarCollapsed((c) => !c)}
@@ -228,5 +233,6 @@ export default function App() {
       <ToastContainer />
       <ShortcutsGuide />
     </div>
+    </I18nProvider>
   )
 }

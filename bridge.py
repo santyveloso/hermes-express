@@ -707,17 +707,77 @@ def app_run_worker(run_id):
 
 
 def set_task_display_status(task_id, status):
-    if not task_id or not status:
-        return
     with _db_lock, db() as conn:
-        conn.execute("UPDATE task_results SET display_status=?, updated_at=? WHERE task_id=?", (status, now_iso(), task_id))
+        conn.execute("UPDATE task_results SET display_status=?, updated_at=? WHERE task_id=?",
+                     (status, now_iso(), task_id))
+
+
+def set_task_kanban_status(task_id, new_status):
+    """Set a task's kanban status with proper cleanup when leaving 'running'.
+    
+    - Moving from 'running' to any other non-running status: clears claim_lock,
+      claim_expires, worker_pid so the dispatcher doesn't see a phantom-running task.
+    - Moving INTO 'running': rejected (use kanban claim instead).
+    - Updates both kanban.db tasks.status and Express task_results.display_status.
+    
+    Returns True on success, False if task not found, None if status is 'running' (rejected).
+    
+    Mirrors WebUI's _set_status_direct in api/kanban_bridge.py.
+    """
+    allowed = {"triage", "todo", "ready", "running", "blocked", "done", "archived", "review"}
+    if new_status not in allowed:
+        raise ValueError(f"invalid status: {new_status}")
+    if new_status == "running":
+        # Entering running must go through kanban claim, not direct write
+        return None
+    
     try:
         kb = sqlite3.connect(KANBAN_DB_PATH, timeout=2)
-        kb.execute("UPDATE tasks SET status=?, updated_at=? WHERE id=?", (status, int(time.time()), task_id))
+        kb.row_factory = sqlite3.Row
+        prev = kb.execute(
+            "SELECT status, claim_lock, claim_expires, worker_pid, current_run_id FROM tasks WHERE id = ?",
+            (task_id,)
+        ).fetchone()
+        if prev is None:
+            kb.close()
+            return False
+        
+        was_running = prev["status"] == "running"
+        if was_running:
+            # Leaving running — clear claim fields and close active run
+            kb.execute(
+                "UPDATE tasks SET status=?, claim_lock=NULL, claim_expires=NULL, worker_pid=NULL, current_run_id=NULL WHERE id=?",
+                (new_status, task_id)
+            )
+            # Close any active app_run in our DB
+            try:
+                with _db_lock, db() as conn:
+                    active_run = conn.execute(
+                        "SELECT id FROM app_runs WHERE task_id=? AND status IN ('running','queued') ORDER BY created_at DESC LIMIT 1",
+                        (task_id,)
+                    ).fetchone()
+                    if active_run:
+                        conn.execute(
+                            "UPDATE app_runs SET status='completed', finished_at=? WHERE id=?",
+                            (now_iso(), active_run["id"])
+                        )
+            except Exception:
+                pass
+        else:
+            kb.execute("UPDATE tasks SET status=? WHERE id=?", (new_status, task_id))
+        
         kb.commit()
         kb.close()
+        
+        # Sync display_status in Express DB
+        set_task_display_status(task_id, new_status)
+        return True
     except Exception:
-        pass
+        try:
+            kb.close()
+        except Exception:
+            pass
+        raise
 
 
 def mark_app_run_interrupted(run_id, reason):
@@ -1231,7 +1291,6 @@ class Handler(BaseHTTPRequestHandler):
             except: pass
             return self._json({"results": results})
 
-        # ── Tasks ──────────────────────────────────────────────
         if path == "/v1/tasks":
             try:
                 kb = sqlite3.connect(KANBAN_DB_PATH, timeout=2)
@@ -1256,6 +1315,49 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"tasks": tasks})
             except Exception as e:
                 return self._json({"tasks": [], "error": str(e)})
+
+        if path == "/v1/kanban/events":
+            """Return kanban events since a given event ID for incremental updates.
+            
+            Query params:
+              since (int) — last event ID the caller knows about (default 0)
+            
+            Returns the current latest_event_id so the caller knows if anything changed.
+            If since >= latest_event_id, returns changed=false and the caller can skip
+            re-fetching the full board.
+            """
+            q = parse_qs(urlparse(self.path).query)
+            since = int(q.get("since", ["0"])[0])
+            try:
+                kb = sqlite3.connect(KANBAN_DB_PATH, timeout=2)
+                kb.row_factory = sqlite3.Row
+                latest = kb.execute("SELECT COALESCE(MAX(id), 0) AS latest FROM task_events").fetchone()
+                latest_id = int(latest["latest"]) if latest else 0
+                if since >= latest_id:
+                    kb.close()
+                    return self._json({"changed": False, "latest_event_id": latest_id})
+                rows = kb.execute(
+                    "SELECT id, task_id, run_id, kind, payload, created_at FROM task_events WHERE id > ? ORDER BY id ASC LIMIT 200",
+                    (since,)
+                ).fetchall()
+                kb.close()
+                events = []
+                for r in rows:
+                    ev = {
+                        "id": r["id"],
+                        "task_id": r["task_id"],
+                        "run_id": r["run_id"],
+                        "kind": r["kind"],
+                        "created_at": r["created_at"],
+                    }
+                    try:
+                        ev["payload"] = json.loads(r["payload"]) if r["payload"] else {}
+                    except Exception:
+                        ev["payload"] = str(r["payload"]) if r["payload"] else {}
+                    events.append(ev)
+                return self._json({"changed": True, "latest_event_id": latest_id, "events": events})
+            except Exception as e:
+                return self._json({"changed": False, "latest_event_id": 0, "error": str(e)})
 
         if path == "/v1/tasks/archive":
             q = parse_qs(urlparse(self.path).query)
@@ -1669,21 +1771,14 @@ class Handler(BaseHTTPRequestHandler):
         if path.startswith("/v1/tasks/") and len(path) > 10:
             tid = path.split("/")[-1]
             status_change = body.get("status", "").strip()
-            # Mark done via direct kanban.db update
-            if status_change == "done":
-                try:
-                    kb = sqlite3.connect(KANBAN_DB_PATH, timeout=2)
-                    kb.execute("UPDATE tasks SET status='done', completed_at=? WHERE id=?", (int(time.time()), tid))
-                    kb.commit()
-                    kb.close()
-                    return self._json({"ok": True})
-                except Exception as e:
-                    return self._json({"ok": False, "error": str(e)})
-            # Persist non-done status changes to display_status in task_results
+            # Use set_task_kanban_status for all status transitions
+            # (handles claim cleanup when leaving "running", updates both DBs)
             if status_change:
-                with _db_lock, db() as conn:
-                    conn.execute("UPDATE task_results SET display_status=?, updated_at=? WHERE task_id=?",
-                               (status_change, now_iso(), tid))
+                result = set_task_kanban_status(tid, status_change)
+                if result is None:
+                    return self._json({"ok": False, "error": "Cannot move directly to 'running'. Use kanban claim instead."}, 400)
+                if result is False:
+                    return self._json({"ok": False, "error": "Task not found"}, 404)
             # Reassign via direct kanban.db update
             if "assignee_profile" in body:
                 profile = body.get("assignee_profile", "").strip() or None
@@ -1697,7 +1792,7 @@ class Handler(BaseHTTPRequestHandler):
                 if len(body) <= 2:
                     return self._json({"ok": True})
             if status_change:
-                return self._json({"ok": True, "note": "display_status updated"})
+                return self._json({"ok": True, "note": "status updated"})
             return self._json({"ok": True, "note": "limited updates supported; title changes require recreate"})
         self._error("Not found", 404)
 

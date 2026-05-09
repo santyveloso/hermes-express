@@ -121,6 +121,23 @@ export default function SettingsPanel() {
           </div>
         </Section>
 
+        {/* Language */}
+        <Section icon={Globe} title="Language">
+          <div className="space-y-2">
+            <select
+              value={settings.locale}
+              onChange={(e) => updateSettings({ locale: e.target.value })}
+              className="w-full rounded-xl border border-[var(--theme-border)] bg-[var(--theme-panel)] px-3 py-2.5 text-xs text-[var(--theme-text)] outline-none focus:border-[var(--theme-accent)]"
+            >
+              <option value="en">English</option>
+              <option value="pt">Português (Portugal)</option>
+            </select>
+            <p className="text-[10px] text-[var(--theme-muted)]">
+              Changes apply immediately. UI text will reload in the selected language.
+            </p>
+          </div>
+        </Section>
+
         {/* Display */}
         <Section icon={Type} title="Display">
           <div className="space-y-3">

@@ -11,6 +11,7 @@ export interface Settings {
   apiEndpoint: string
   chatWidth: 'normal' | 'wide' | 'full'
   autoTitle: boolean
+  locale: string
 }
 
 interface SettingsStore {
@@ -27,6 +28,7 @@ const DEFAULTS: Settings = {
   apiEndpoint: 'http://localhost:8642',
   chatWidth: 'normal',
   autoTitle: true,
+  locale: 'en',
 }
 
 export const useSettingsStore = create<SettingsStore>()(

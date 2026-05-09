@@ -7,6 +7,7 @@ import TaskColumn from './TaskColumn'
 import TaskCard from './TaskCard'
 import TaskForm from './TaskForm'
 import TaskDetailPanel from './TaskDetailPanel'
+import OfflineBanner, { onBridgeReconnect } from './OfflineBanner'
 import { startTaskExecution } from '../lib/bridge'
 import { Plus, Search, Archive } from 'lucide-react'
 import { useToastStore } from '../stores/toastStore'
@@ -27,6 +28,8 @@ export default function TaskBoard({ onNavigate }: TaskBoardProps) {
   const [detailTask, setDetailTask] = useState<Task | null>(null)
   const [filterStatus, setFilterStatus] = useState<TaskStatus | 'all'>('all')
   const [searchQuery, setSearchQuery] = useState('')
+  const [latestEventId, setLatestEventId] = useState(0)
+  const BRIDGE_BASE = 'http://127.0.0.1:8643'
 
   // Filter tasks by status and search
   const filteredTasks = tasks.filter(t => {
@@ -41,15 +44,43 @@ export default function TaskBoard({ onNavigate }: TaskBoardProps) {
     fetchFromBridge()
   }, [fetchFromBridge])
 
-  // While work is active, keep the board synced with bridge completion so cards
-  // move out of In Progress as soon as the background runs finish.
+  // Poll kanban events — lightweight check for board changes.
+  // Only re-fetches the full board when events have occurred,
+  // instead of polling the full board every N seconds.
+  const checkKanbanEvents = useCallback(async () => {
+    try {
+      const res = await fetch(`${BRIDGE_BASE}/v1/kanban/events?since=${latestEventId}`, {
+        signal: AbortSignal.timeout(3000),
+      })
+      if (!res.ok) return
+      const data = await res.json()
+      if (data.changed) {
+        setLatestEventId(data.latest_event_id)
+        fetchFromBridge()
+      } else if (data.latest_event_id > latestEventId) {
+        setLatestEventId(data.latest_event_id)
+      }
+    } catch {
+      // Bridge might be offline — try again next interval
+    }
+  }, [latestEventId, fetchFromBridge])
+
   useEffect(() => {
-    if (!tasks.some(t => t.status === 'in_progress')) return
-    const id = window.setInterval(() => {
-      fetchFromBridge()
-    }, 5000)
+    const id = window.setInterval(checkKanbanEvents, 3000)
+    checkKanbanEvents() // immediate first check
     return () => window.clearInterval(id)
-  }, [tasks, fetchFromBridge])
+  }, [checkKanbanEvents])
+
+  // Also re-fetch when bridge reconnects after being offline
+  useEffect(() => {
+    const unsub = onBridgeReconnect((connected) => {
+      if (connected) {
+        setLatestEventId(0)
+        fetchFromBridge()
+      }
+    })
+    return () => { unsub() }
+  }, [fetchFromBridge])
 
   // Sync agent status when tasks change status
   const syncAgentAssignment = useCallback((taskId: string, newStatus: TaskStatus, assignee?: string) => {
