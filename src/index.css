@@ -1,9 +1,27 @@
 @import "tailwindcss";
 
 @theme {
-  --font-sans: 'Geist', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
+  --font-sans: 'Inter', 'Geist', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
   --font-mono: 'JetBrains Mono', monospace;
-  --font-display: 'Space Grotesk', 'Geist', sans-serif;
+  --font-display: 'Space Grotesk', 'Inter', 'Geist', sans-serif;
+}
+
+/* ── Base typography & spacing grid ──────────────────────────── */
+:root {
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
+  font-size: 16px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
+
+  /* 8px spacing grid — use multiples of 8 for all padding/margins/gaps */
+  --space-1: 8px;
+  --space-2: 16px;
+  --space-3: 24px;
+  --space-4: 32px;
+  --space-5: 40px;
+  --space-6: 48px;
 }
 
 /* ═══════════════════════════════════════════════════════════════
@@ -113,17 +131,26 @@
   --success: var(--theme-success);
 }
 
+/* ── Accent unification — --accent is canonical for interactive elements ── */
+[data-theme="dark"] {
+  --accent: #6366f1;
+  --accent-hover: #818cf8;
+}
+[data-theme="light"] {
+  --accent: #4f46e5;
+  --accent-hover: #6366f1;
+}
+/* SciFi keeps its existing cyan accent (--accent: #00f0ff) */
+
 /* ── Base ────────────────────────────────────────────────────── */
 body {
   margin: 0;
-  font-family: 'Geist', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
+  font-family: 'Inter', 'Geist', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
   background: var(--theme-bg-gradient, var(--theme-bg));
   background-attachment: fixed;
   color: var(--theme-text);
   height: 100vh;
   overflow: hidden;
-  -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
 }
 
 #root { height: 100vh; }
@@ -174,6 +201,18 @@ body {
 .theme-text { color: var(--theme-text) !important; }
 .theme-muted { color: var(--theme-muted) !important; }
 .theme-accent-text { color: var(--theme-accent) !important; }
+
+/* ── Max-width container utilities ──────────────────────────── */
+.max-w-content {
+  max-width: 720px;
+  margin-left: auto;
+  margin-right: auto;
+}
+.max-w-wide {
+  max-width: 960px;
+  margin-left: auto;
+  margin-right: auto;
+}
 
 /* ── Glass utility classes ──────────────────────────────────── */
 .glass-panel {

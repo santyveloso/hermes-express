@@ -3,7 +3,9 @@ import { useAgentsStore, AGENT_PROFILES } from '../stores/agentsStore'
 import { fetchModelCatalog, fetchProfileConfig, providerForModel, updateProfileModel, type ModelCatalog } from '../lib/bridge'
 import { type AgentStatus } from '../types/multiagent'
 import { motion } from 'motion/react'
-import { Square, Snowflake, RotateCcw, Skull, Plus, Settings, X, Sparkles, Terminal, Palette, PenTool, Cog, ShieldCheck, type LucideIcon } from 'lucide-react'
+import { Square, Snowflake, RotateCcw, Skull, Plus, Settings, X, Sparkles, Terminal, Palette, PenTool, Cog, ShieldCheck, Bot, type LucideIcon } from 'lucide-react'
+import EmptyState from './EmptyState'
+import { t } from '../lib/i18n'
 
 const STATUS_CONFIG: Record<AgentStatus, { label: string; color: string; pulse: boolean }> = {
   idle: { label: 'Idle', color: 'var(--theme-success)', pulse: false },
@@ -306,15 +308,19 @@ export default function AgentPool() {
 
       {/* Empty state */}
       {agents.length === 0 && (
-        <div className="flex flex-col items-center justify-center py-20 text-center">
-          <div className="text-4xl mb-3">🤖</div>
-          <h3 className="text-sm font-medium text-[var(--theme-text)] mb-1">No Agents Running</h3>
-          <p className="text-xs text-[var(--theme-muted)] max-w-xs">Add an agent profile to start managing tasks. Desktop Agent is pre-configured for building this app.</p>
-          <button onClick={() => setShowAddModal(true)}
-            className="mt-4 flex items-center gap-2 px-4 py-2 rounded-lg bg-[var(--theme-accent)] text-white text-sm font-medium hover:opacity-90 transition-opacity">
-            <Plus className="w-4 h-4" /> Add Your First Agent
-          </button>
-        </div>
+        <EmptyState
+          icon={<Bot className="w-7 h-7 text-[var(--theme-accent)]" />}
+          title={t('agents_no_agents')}
+          description="Add an agent profile to start managing tasks. Desktop Agent is pre-configured for building this app."
+          action={{ label: 'Add Your First Agent', onClick: () => setShowAddModal(true) }}
+          examples={AGENT_PROFILES.slice(0, 4).map(p => ({
+            label: `${p.emoji} ${p.name}`,
+            onClick: () => {
+              setSelectedProfile(p.id)
+              setShowAddModal(true)
+            },
+          }))}
+        />
       )}
 
       {/* Add Agent Modal */}

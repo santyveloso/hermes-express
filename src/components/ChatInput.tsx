@@ -4,6 +4,7 @@ import { useChatStore } from '../stores/chatStore'
 import ModelSelector from './ModelSelector'
 import { AudioCapture, SpeechToText, isSpeechSupported, transcribeWithBridge, transcribeWithWhisper } from '../lib/audio'
 import { blobToBase64 } from '../lib/audio-persist'
+import { t } from '../lib/i18n'
 
 interface PendingFile {
   name: string
@@ -219,6 +220,17 @@ export default function ChatInput() {
     transcribedTextRef.current = ''
   }, [])
 
+  const showSuggestions = input.length === 0 && !isRecording && !isStreaming
+  const showSlashMenu = !isRecording && input.startsWith('/') && !isStreaming
+  const slashFilter = showSlashMenu ? input.slice(1).split(' ')[0].toLowerCase() : ''
+
+  const handleSuggestionClick = useCallback((text: string) => {
+    send(text)
+    setInput('')
+    clearDraft()
+    if (textareaRef.current) textareaRef.current.style.height = 'auto'
+  }, [send, clearDraft])
+
   const toggleRecording = useCallback(async () => {
     if (isRecording || isTranscribing) {
       await stopRecording()
@@ -382,6 +394,55 @@ export default function ChatInput() {
           </button>
         )}
       </div>
+
+      {/* Suggestion chips — shown when input is empty */}
+      {showSuggestions && (
+        <div className="flex flex-wrap gap-2 mt-2 mb-1 px-0.5">
+          {[
+            t('chat_suggestion_summarize'),
+            t('chat_suggestion_new_task'),
+            t('chat_suggestion_plan_week'),
+            t('chat_suggestion_whats_new'),
+          ].map((text) => (
+            <button
+              key={text}
+              onClick={() => handleSuggestionClick(text)}
+              className="px-3 py-1 rounded-full text-xs border border-[var(--border)] text-[var(--text-muted)] hover:text-[var(--accent)] hover:border-[var(--accent)] transition-colors bg-transparent"
+            >
+              {text}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {/* Slash command hint dropdown */}
+      {showSlashMenu && (
+        <div className="mt-1.5 mb-1 px-2 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--bg-primary)] shadow-lg">
+          <p className="text-[10px] text-[var(--text-muted)] px-1 pb-1 font-semibold uppercase tracking-wider">
+            {t('chat_slash_commands')}
+          </p>
+          {[
+            t('chat_slash_task'),
+            t('chat_slash_help'),
+            t('chat_slash_clear'),
+          ].map((cmd) => {
+            const cmdName = cmd.split(' ')[0].toLowerCase()
+            const isHighlighted = slashFilter === '' || cmdName.startsWith(slashFilter)
+            return (
+              <div
+                key={cmd}
+                className={`px-2 py-1 text-xs rounded transition-colors ${
+                  isHighlighted
+                    ? 'text-[var(--text-primary)]'
+                    : 'text-[var(--text-muted)] opacity-50'
+                }`}
+              >
+                {cmd}
+              </div>
+            )
+          })}
+        </div>
+      )}
 
       <p className="text-[10px] text-[var(--text-muted)] mt-1.5 px-1">
         {isRecording

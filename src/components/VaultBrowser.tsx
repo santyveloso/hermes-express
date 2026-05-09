@@ -4,8 +4,10 @@ import remarkGfm from 'remark-gfm'
 import remarkWikiLink from 'remark-wiki-link'
 import rehypeHighlight from 'rehype-highlight'
 import rehypeRaw from 'rehype-raw'
-import { FileText, Folder, FolderOpen, Search, ArrowLeft, Loader2, File, ExternalLink, Copy, Check, Hash, Tag } from 'lucide-react'
+import { FileText, Folder, FolderOpen, Search, ArrowLeft, Loader2, File, ExternalLink, Copy, Check, Hash, Tag, BookOpen } from 'lucide-react'
 import { getVaultRoot, listVaultFiles, readVaultFile, searchVault, type VaultEntry } from '../lib/vault'
+import EmptyState from './EmptyState'
+import { t } from '../lib/i18n'
 
 /* ───────────────────────────────────────────────
    Frontmatter parser — extracts YAML between ---
@@ -374,17 +376,12 @@ export default function VaultBrowser() {
 
   if (!root) {
     return (
-      <div className="flex items-center justify-center h-full p-8">
-        <div className="text-center space-y-3">
-          <FolderOpen className="w-10 h-10 mx-auto text-[var(--text-muted)]" />
-          <h2 className="text-lg font-medium text-[var(--text-secondary)]">Vault Not Found</h2>
-          <p className="text-sm text-[var(--text-muted)] max-w-md">
-            Could not locate your Obsidian vault. Set <code className="text-[var(--accent)]">VITE_OBSIDIAN_VAULT_PATH</code> in your .env file.
-          </p>
-          <p className="text-xs text-[var(--text-muted)]">
-            Current search paths: {import.meta.env.VITE_OBSIDIAN_VAULT_PATH || '(set in .env)'}, ~/Documents/Obsidian Vault
-          </p>
-        </div>
+      <div className="h-full flex items-center justify-center">
+        <EmptyState
+          icon={<BookOpen className="w-8 h-8" />}
+          title="Vault Not Found"
+          description='Could not locate your Obsidian vault. Set VITE_OBSIDIAN_VAULT_PATH in your .env file to point to your vault directory.'
+        />
       </div>
     )
   }
@@ -572,7 +569,7 @@ export default function VaultBrowser() {
                           return <th className="border-b border-[var(--border)] px-3 py-2 bg-[var(--bg-secondary)] text-left font-medium text-[var(--text-secondary)] text-xs uppercase tracking-wider">{children}</th>
                         },
                         td({ children }: any) {
-                          return <td className="border-b border-[var(--border-subtle)] px-3 py-2 text-[var(--text-primary)]">{children}</td>
+                          return <td className="border-b border-[var(--border)] px-3 py-2 text-[var(--text-primary)]">{children}</td>
                         },
 
                         // ── Blockquotes / Callouts ──
@@ -674,18 +671,11 @@ export default function VaultBrowser() {
             </div>
           )
         ) : (
-          <div className="flex items-center justify-center h-full text-center p-8">
-            <div className="space-y-3">
-              <FolderOpen className="w-10 h-10 mx-auto text-[var(--text-muted)]" />
-              <h2 className="text-lg font-medium text-[var(--text-secondary)]">{root.split('/').pop()}</h2>
-              <p className="text-sm text-[var(--text-muted)]">
-                Select a note from the sidebar to preview it
-              </p>
-              <p className="text-xs text-[var(--text-muted)]">
-                {entries.filter(e => e.is_markdown).length} notes · {entries.filter(e => e.is_dir).length} folders
-              </p>
-            </div>
-          </div>
+          <EmptyState
+            icon={<BookOpen className="w-7 h-7" />}
+            title={(root.split('/').pop() || 'Vault')}
+            description="Select a note from the sidebar to preview it"
+          />
         )}
       </div>
     </div>

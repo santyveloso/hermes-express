@@ -30,8 +30,9 @@ function MermaidBlock({ code }: { code: string }) {
   const [error, setError] = useState(false)
 
   useEffect(() => {
-    if (svg || error) return
     setLoading(true)
+    setSvg(null)
+    setError(false)
     import('mermaid').then((mod) => {
       const mermaid = mod.default
       mermaid.initialize({ startOnLoad: false, theme: 'dark',
@@ -74,13 +75,24 @@ function InlineCode({ children }: { children: React.ReactNode }) {
 
 function CopyButton({ text }: { text: string }) {
   const [copied, setCopied] = useState(false)
+  const timeoutRef = useRef<number | null>(null)
+
+  useEffect(() => {
+    return () => {
+      if (timeoutRef.current !== null) {
+        clearTimeout(timeoutRef.current)
+      }
+    }
+  }, [])
+
   return (
     <button
       onClick={(e) => {
         e.stopPropagation()
         navigator.clipboard.writeText(text)
         setCopied(true)
-        setTimeout(() => setCopied(false), 1500)
+        if (timeoutRef.current !== null) clearTimeout(timeoutRef.current)
+        timeoutRef.current = window.setTimeout(() => setCopied(false), 1500)
       }}
       className="opacity-0 group-hover:opacity-100 hover:!opacity-100 transition-opacity p-1 rounded-md hover:bg-black/20 text-white/60 hover:text-white/90"
       title="Copy message"

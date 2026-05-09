@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useState } from 'react'
-import { AlertCircle, CalendarClock, Plus, RefreshCw } from 'lucide-react'
+import { AlertCircle, CalendarClock, Plus, RefreshCw, Clock } from 'lucide-react'
 import { useCronStore } from '../stores/cronStore'
 import type { CronJob, CronJobInput } from '../lib/cron'
 import CronJobCard from './CronJobCard'
 import CronJobForm from './CronJobForm'
+import EmptyState from './EmptyState'
+import { t } from '../lib/i18n'
 
 export default function CronJobs() {
   const { jobs, loading, error, busyIds, fetchJobs, createJob, updateJob, deleteJob, pauseJob, resumeJob, runJob } = useCronStore()
@@ -77,21 +79,26 @@ export default function CronJobs() {
             <RefreshCw className="w-4 h-4 animate-spin mr-2" /> Loading cron jobs...
           </div>
         ) : jobs.length === 0 ? (
-          <div className="h-full flex items-center justify-center">
-            <div className="text-center max-w-sm space-y-3">
-              <div className="w-14 h-14 rounded-2xl bg-[var(--accent)]/10 text-[var(--accent)] flex items-center justify-center mx-auto">
-                <CalendarClock className="w-7 h-7" />
-              </div>
-              <div>
-                <h2 className="text-sm font-medium text-[var(--text-primary)]">No cron jobs yet</h2>
-                <p className="text-xs text-[var(--text-muted)] mt-1">Create recurring Hermes runs for reports, watchdogs, sync jobs, and maintenance.</p>
-              </div>
-              <button onClick={() => setShowForm(true)}
-                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[var(--accent)] text-white text-xs font-medium hover:bg-[var(--accent-hover)] transition-colors">
-                <Plus className="w-3 h-3" /> Create first job
-              </button>
-            </div>
-          </div>
+          <EmptyState
+            icon={<Clock className="w-7 h-7" />}
+            title="No cron jobs yet"
+            description="Schedule recurring Hermes runs for reports, watchdogs, sync jobs, and maintenance."
+            action={{ label: 'Create first job', onClick: () => setShowForm(true) }}
+            examples={[
+              {
+                label: 'Daily morning report at 8 AM',
+                onClick: () => createJob({ name: 'Daily Morning Report', schedule: '0 8 * * *', prompt: 'Generate daily summary report' }),
+              },
+              {
+                label: 'Weekly digest every Monday',
+                onClick: () => createJob({ name: 'Weekly Digest', schedule: '0 9 * * 1', prompt: 'Compile weekly digest of completed tasks' }),
+              },
+              {
+                label: 'Hourly health check',
+                onClick: () => createJob({ name: 'Hourly Health Check', schedule: '0 * * * *', prompt: 'Run system health check and report status' }),
+              },
+            ]}
+          />
         ) : (
           <div className="grid gap-3 max-w-6xl mx-auto">
             {jobs.map((job) => (

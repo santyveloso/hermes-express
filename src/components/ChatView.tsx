@@ -3,7 +3,9 @@ import { useChatStore } from '../stores/chatStore'
 import MessageBubble from './MessageBubble'
 import ChatInput from './ChatInput'
 import type { ViewType } from './SessionSidebar'
-import { Upload, ChevronDown, Search, X, ChevronLeft, ChevronRight } from 'lucide-react'
+import { Upload, ChevronDown, Search, X, ChevronLeft, ChevronRight, MessageSquare } from 'lucide-react'
+import EmptyState from './EmptyState'
+import { t } from '../lib/i18n'
 
 export default function ChatView({ micTrigger, onNavigate }: { micTrigger?: number; onNavigate?: (view: ViewType) => void }) {
   const activeSessionId = useChatStore(s => s.activeSessionId)
@@ -67,11 +69,24 @@ export default function ChatView({ micTrigger, onNavigate }: { micTrigger?: numb
   // Scroll to active search match
   useEffect(() => {
     if (!showSearch || matchingIndices.length === 0) return
+    if (userScrolledAway.current) return
     const matchId = messages[matchingIndices.indexOf(searchActiveIdx) >= 0 ? searchActiveIdx : matchingIndices[0]]?.id
     if (!matchId) return
     const el = messageRefs.current.get(matchId)
     if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' })
   }, [searchActiveIdx, showSearch, matchingIndices])
+
+  // Sync searchActiveIdx when matchingIndices changes (fix stale closure)
+  useEffect(() => {
+    if (!showSearch) return
+    if (matchingIndices.length > 0) {
+      if (!matchingIndices.includes(searchActiveIdx)) {
+        setSearchActiveIdx(matchingIndices[0])
+      }
+    } else {
+      setSearchActiveIdx(0)
+    }
+  }, [matchingIndices, showSearch])
 
   useEffect(() => {
     if (!userScrolledAway.current) {
@@ -174,7 +189,6 @@ export default function ChatView({ micTrigger, onNavigate }: { micTrigger?: numb
               value={searchQuery}
               onChange={(e) => {
                 setSearchQuery(e.target.value)
-                setSearchActiveIdx(matchingIndices[0] ?? 0)
               }}
               placeholder="Search in this chat..."
               className="flex-1 bg-transparent border-none outline-none text-xs text-[var(--text-primary)] placeholder-[var(--text-muted)]"
@@ -213,48 +227,67 @@ export default function ChatView({ micTrigger, onNavigate }: { micTrigger?: numb
       >
         {/* Empty state: no session selected */}
         {!activeSessionId && messages.length === 0 && (
-          <div className="flex flex-col items-center justify-center h-full text-center space-y-6">
-            <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-[var(--accent)]/20 to-[var(--accent-subtle)] flex items-center justify-center shadow-lg">
-              <span className="material-symbols-outlined text-3xl text-[var(--accent)]" style={{ fontVariationSettings: "'FILL' 1" }}>
-                bolt
-              </span>
-            </div>
-            <div>
-              <h2 className="text-xl font-semibold text-[var(--text-primary)]">Hermes Express</h2>
-              <p className="text-sm text-[var(--text-muted)] mt-1 max-w-sm">
-                Connected to your local Hermes Agent. Start a conversation or drop files to analyze.
-              </p>
-            </div>
-            <div className="flex flex-col gap-2 items-center">
-              <button onClick={() => {
+          <EmptyState
+            icon={<MessageSquare className="w-7 h-7" />}
+            title={t('chat_empty_title')}
+            description={t('chat_empty_subtitle')}
+            action={{
+              label: t('chat_new'),
+              onClick: () => {
                 const state = useChatStore.getState()
                 if (!state.activeSessionId) state.addSession()
-              }} className="text-[12px] text-[var(--text-muted)] flex items-center gap-2 cursor-pointer hover:text-[var(--accent)] transition-colors bg-[var(--theme-card)]/50 px-4 py-2 rounded-full glass-card hover:bg-[var(--theme-card)]">
-                <span className="material-symbols-outlined text-[16px]">chat</span>
-                Start a conversation
-              </button>
-              <button onClick={() => onNavigate?.('vault')} className="text-[12px] text-[var(--text-muted)] flex items-center gap-2 cursor-pointer hover:text-[var(--accent)] transition-colors bg-[var(--theme-card)]/50 px-4 py-2 rounded-full glass-card hover:bg-[var(--theme-card)]">
-                <span className="material-symbols-outlined text-[16px]">account_balance_wallet</span>
-                Browse Vault
-              </button>
-              <button onClick={() => onNavigate?.('dashboard')} className="text-[12px] text-[var(--text-muted)] flex items-center gap-2 cursor-pointer hover:text-[var(--accent)] transition-colors bg-[var(--theme-card)]/50 px-4 py-2 rounded-full glass-card hover:bg-[var(--theme-card)]">
-                <span className="material-symbols-outlined text-[16px]">dashboard</span>
-                View Dashboard
-              </button>
-            </div>
-          </div>
+              },
+            }}
+            examples={[
+              {
+                label: 'Help me brainstorm ideas for a new project',
+                onClick: () => {
+                  useChatStore.getState().send('Help me brainstorm ideas for a new project')
+                },
+              },
+              {
+                label: 'Write a Python script to analyze CSV data',
+                onClick: () => {
+                  useChatStore.getState().send('Write a Python script to analyze CSV data')
+                },
+              },
+              {
+                label: 'Summarize the latest developments in AI',
+                onClick: () => {
+                  useChatStore.getState().send('Summarize the latest developments in AI')
+                },
+              },
+              {
+                label: 'Draft a professional email',
+                onClick: () => {
+                  useChatStore.getState().send('Draft a professional email')
+                },
+              },
+            ]}
+          />
         )}
 
         {/* Empty session: ready to chat */}
         {activeSessionId && messages.length === 0 && (
-          <div className="flex flex-col items-center justify-center h-full text-center space-y-4">
-            <div className="w-14 h-14 rounded-2xl bg-[var(--accent-subtle)] flex items-center justify-center">
-              <span className="material-symbols-outlined text-2xl text-[var(--accent)]" style={{ fontVariationSettings: "'FILL' 1" }}>
-                chat
-              </span>
-            </div>
-            <p className="text-sm text-[var(--text-muted)]">Send a message or drop files to start.</p>
-          </div>
+          <EmptyState
+            icon={<MessageSquare className="w-6 h-6" />}
+            title={t('chat_empty_title')}
+            description="Send a message or drop files to start. Or pick a suggestion below."
+            examples={[
+              {
+                label: 'Explain quantum computing simply',
+                onClick: () => useChatStore.getState().send('Explain quantum computing simply'),
+              },
+              {
+                label: 'Create a weekly meal plan',
+                onClick: () => useChatStore.getState().send('Create a weekly meal plan'),
+              },
+              {
+                label: 'Analyze this code for bugs',
+                onClick: () => useChatStore.getState().send('Analyze this code for bugs'),
+              },
+            ]}
+          />
         )}
 
         {messages.map((msg, idx) => {

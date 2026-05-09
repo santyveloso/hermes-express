@@ -18,6 +18,7 @@ export default function QuickNotesContainer({ onSendToChat }: QuickNotesContaine
   const dragRef = useRef(false)
   const startY = useRef(0)
   const startH = useRef(0)
+  const heightRef = useRef(notesHeight)
   const [dragging, setDragging] = useState(false)
 
   const handleMouseDown = useCallback((e: React.MouseEvent) => {
@@ -25,6 +26,7 @@ export default function QuickNotesContainer({ onSendToChat }: QuickNotesContaine
     dragRef.current = true
     startY.current = e.clientY
     startH.current = notesHeight
+    heightRef.current = notesHeight
     setDragging(true)
   }, [notesHeight])
 
@@ -35,13 +37,14 @@ export default function QuickNotesContainer({ onSendToChat }: QuickNotesContaine
       const delta = startY.current - e.clientY
       const newH = Math.max(100, Math.min(500, startH.current + delta))
       setNotesHeight(newH)
+      heightRef.current = newH
     }
     const handleUp = () => {
       dragRef.current = false
       setDragging(false)
-      // persist height
+      // persist height from ref (always latest, not stale state)
       try {
-        localStorage.setItem('hermes-desktop-notes-height', String(notesHeight))
+        localStorage.setItem('hermes-desktop-notes-height', String(heightRef.current))
       } catch {}
     }
     document.addEventListener('mousemove', handleMove)
@@ -54,7 +57,7 @@ export default function QuickNotesContainer({ onSendToChat }: QuickNotesContaine
       document.body.style.cursor = ''
       document.body.style.userSelect = ''
     }
-  }, [dragging, notesHeight])
+  }, [dragging])
 
   return (
     <div className="border-t border-[var(--border)] shrink-0 flex flex-col" style={{ height: notesHeight + 'px' }}>

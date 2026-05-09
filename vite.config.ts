@@ -23,7 +23,18 @@ export default defineConfig({
           const bridgePath = path.resolve(__dirname, 'bridge.py')
           const outPath = path.resolve(__dirname, 'bridge.log')
           const out = fs.openSync(outPath, 'a')
-          const venvPython = path.resolve(os.homedir(), 'hermes-data/hermes-agent/venv/bin/python3')
+          // Try Hermes Agent venv first, then fall back to system python3
+          const pythonPaths = [
+            path.resolve(os.homedir(), 'hermes-data/hermes-agent/venv/bin/python3'),
+            path.resolve(os.homedir(), 'hermes-data/venv/bin/python3'),
+            'python3',
+            'python',
+          ]
+          const venvPython = pythonPaths.find(p => {
+            if (p === 'python3' || p === 'python') return true // always try system python
+            try { fs.accessSync(p, fs.constants.X_OK); return true } catch { return false }
+          }) ?? 'python3'
+          console.log(`[bridge] Using Python: ${venvPython}`)
           bridgeProcess = spawn(venvPython, [bridgePath], {
             stdio: ['ignore', out, out],
             detached: false,

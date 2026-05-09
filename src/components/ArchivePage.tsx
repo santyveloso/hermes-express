@@ -1,7 +1,9 @@
 import { useState, useEffect, useCallback } from 'react'
 import { fetchArchiveList, deleteArchiveTask, type TaskResult } from '../lib/bridge'
 import { useToastStore } from '../stores/toastStore'
-import { Archive, Search, Trash2, ArrowLeft, Calendar, Bot, ChevronLeft, ChevronRight, Loader2, FileText, CheckCircle2, ChevronDown } from 'lucide-react'
+import { Archive, Search, Trash2, ArrowLeft, Calendar, Bot, ChevronLeft, ChevronRight, Loader2, FileText, CheckCircle2, ChevronDown, ArchiveX } from 'lucide-react'
+import EmptyState from './EmptyState'
+import { t } from '../lib/i18n'
 
 interface Props {
   onBack: () => void
@@ -75,11 +77,11 @@ export default function ArchivePage({ onBack }: Props) {
             <Loader2 className="w-5 h-5 animate-spin text-[var(--text-muted)]" />
           </div>
         ) : items.length === 0 ? (
-          <div className="flex flex-col items-center justify-center py-16 text-[var(--text-muted)]">
-            <Archive className="w-8 h-8 mb-2 opacity-30" />
-            <p className="text-sm">No archived tasks</p>
-            <p className="text-[11px] mt-1">Completed tasks can be archived from the detail panel</p>
-          </div>
+          <EmptyState
+            icon={<ArchiveX className="w-7 h-7" />}
+            title="No archived tasks"
+            description="Completed tasks appear here after you archive them from the task board."
+          />
         ) : (
           <div className="space-y-1">
             {items.map((item) => {

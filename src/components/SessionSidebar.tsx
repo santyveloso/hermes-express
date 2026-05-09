@@ -7,7 +7,7 @@ import {
 } from 'lucide-react'
 import QuickNotesContainer from './QuickNotesContainer'
 
-export type ViewType = 'chat' | 'vault' | 'dashboard' | 'tasks' | 'agents' | 'swarm' | 'cron' | 'settings' | 'archive'
+export type ViewType = 'home' | 'chat' | 'vault' | 'dashboard' | 'tasks' | 'agents' | 'swarm' | 'cron' | 'settings' | 'archive'
 
 interface SessionSidebarProps {
   activeView: ViewType
@@ -18,18 +18,25 @@ interface SessionSidebarProps {
   sidebarWidth?: number
 }
 
-const navItems: { id: ViewType; icon: string; label: string }[] = [
+// Primary tabs always visible
+const primaryNavItems: { id: ViewType; icon: string; label: string }[] = [
+  { id: 'home', icon: 'home', label: 'Home' },
   { id: 'chat', icon: 'chat', label: 'Chat' },
   { id: 'tasks', icon: 'assignment', label: 'Tasks' },
-  { id: 'agents', icon: 'smart_toy', label: 'Agents' },
-  { id: 'swarm', icon: 'group_work', label: 'Swarm' },
-  { id: 'cron', icon: 'calendar_clock', label: 'Cron Jobs' },
+  { id: 'agents', icon: 'smart_toy', label: 'Team' },
+]
+
+// Secondary tabs hidden behind "...More" by default
+const secondaryNavItems: { id: ViewType; icon: string; label: string }[] = [
   { id: 'vault', icon: 'account_balance_wallet', label: 'Vault' },
-  { id: 'dashboard', icon: 'dashboard', label: 'Dashboard' },
+  { id: 'dashboard', icon: 'dashboard', label: 'Insights' },
+  { id: 'cron', icon: 'calendar_clock', label: 'Automation' },
+  { id: 'swarm', icon: 'group_work', label: 'Swarm' },
   { id: 'settings', icon: 'settings', label: 'Settings' },
 ]
 
 export default function SessionSidebar({ activeView, onViewChange, onSendToChat, collapsed = false, onToggleCollapse, sidebarWidth = 256 }: SessionSidebarProps) {
+  const [showMore, setShowMore] = useState(false)
   const { sessions, folders, activeSessionId, setActiveSession, addSession, deleteSession, renameSession, messagesBySession, searchSessions, createFolder, renameFolder, deleteFolder, toggleFolder, moveSessionToFolder } = useChatStore()
   const [editingId, setEditingId] = useState<string | null>(null)
   const [editTitle, setEditTitle] = useState('')
@@ -75,8 +82,11 @@ export default function SessionSidebar({ activeView, onViewChange, onSendToChat,
           title="Expand sidebar (Ctrl+B)">
           <PanelLeft className="w-4 h-4" />
         </button>
+        <div className="mb-3">
+          <img src="/assets/logo.jpeg" alt="Hermes" className="w-8 h-8 rounded-lg mx-auto" />
+        </div>
         <nav className="flex flex-col items-stretch gap-1 flex-1 w-full px-2">
-          {navItems.map(({ id, icon, label }) => {
+          {[...primaryNavItems, ...secondaryNavItems].map(({ id, icon, label }) => {
             const isActive = activeView === id
             return (
               <button key={id} onClick={() => onViewChange(id)}
@@ -102,6 +112,11 @@ export default function SessionSidebar({ activeView, onViewChange, onSendToChat,
     <div className="bg-[var(--bg-secondary)]/80 backdrop-blur-sm border-r border-[var(--border)] flex flex-col h-full shrink-0" style={{ width: sidebarWidth + 'px' }}>
       {/* Header */}
       <div className="p-3 border-b border-[var(--border)] space-y-2">
+        {/* Brand */}
+        <div className="flex items-center gap-2 px-1 mb-1">
+          <img src="/assets/logo.jpeg" alt="Hermes Express" className="w-6 h-6 rounded-md" />
+          <span className="text-sm font-semibold text-[var(--text-primary)] tracking-tight">Hermes Express</span>
+        </div>
         <div className="flex items-center gap-1">
           <button onClick={handleNewChat}
             className="flex-1 flex items-center justify-center gap-2 px-3 py-2.5 rounded-full bg-gradient-to-r from-[var(--accent)] to-[var(--accent-hover)] text-white text-sm font-medium hover:opacity-90 transition-opacity liquid-inner-shadow shadow-md shadow-[var(--accent)]/20">
@@ -183,7 +198,20 @@ export default function SessionSidebar({ activeView, onViewChange, onSendToChat,
 
       {/* Bottom nav — pill style */}
       <div className="border-t border-[var(--border)] p-2 space-y-0.5">
-        {navItems.map(({ id, icon, label }) => (
+        {primaryNavItems.map(({ id, icon, label }) => (
+          <NavItem key={id} icon={icon} label={label} active={activeView === id} onClick={() => onViewChange(id)} />
+        ))}
+        {/* "More" toggle to reveal secondary nav items */}
+        <button onClick={() => setShowMore((s) => !s)}
+          className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-full text-sm transition-all ${
+            showMore
+              ? 'text-[var(--accent)] bg-[var(--accent-subtle)]'
+              : 'text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
+          }`}>
+          <span className="material-symbols-outlined text-lg">{showMore ? 'expand_less' : 'more_horiz'}</span>
+          <span className="font-medium">{showMore ? 'Less' : 'More'}</span>
+        </button>
+        {showMore && secondaryNavItems.map(({ id, icon, label }) => (
           <NavItem key={id} icon={icon} label={label} active={activeView === id} onClick={() => onViewChange(id)} />
         ))}
       </div>

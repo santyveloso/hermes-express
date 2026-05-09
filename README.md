@@ -1,15 +1,44 @@
-# Hermes Express
+<p align="center">
+  <img src="public/assets/hero.jpeg" alt="Hermes Express" width="100%" />
+</p>
 
-A desktop UI for [Hermes Agent](https://hermes-agent.nousresearch.com) — chat with your AI agents, manage tasks, browse your Obsidian vault, and monitor your Hermes stack.
+<p align="center">
+  <img src="public/assets/logo.jpeg" width="120" alt="Hermes Express Logo" />
+</p>
+
+<h1 align="center">Hermes Express</h1>
+
+<p align="center">
+  <b>A desktop UI for <a href="https://hermes-agent.nousresearch.com">Hermes Agent</a></b> — chat with your AI agents, manage tasks, browse your Obsidian vault, and monitor your Hermes stack.
+</p>
+
+<p align="center">
+  <a href="https://github.com/nousresearch/hermes-express"><img src="https://img.shields.io/github/stars/nousresearch/hermes-express?style=flat&logo=github&color=4338CA" alt="Stars" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue?style=flat&color=4338CA" alt="License" /></a>
+  <a href="https://react.dev"><img src="https://img.shields.io/badge/React-19-4338CA?style=flat&logo=react" alt="React" /></a>
+  <a href="https://vite.dev"><img src="https://img.shields.io/badge/Vite-6-4338CA?style=flat&logo=vite" alt="Vite" /></a>
+</p>
 
 Built with React + TypeScript + Vite, backed by a Python bridge server, and optionally packaged as a Tauri desktop app.
 
-![Screenshot](https://raw.githubusercontent.com/nousresearch/hermes-express/main/.github/screenshot.png)
-
 ## Features
 
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="public/assets/hero.jpeg" alt="Hermes Express Dashboard" width="100%" />
+      <br /><sub>Dashboard with live metrics and quick actions</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="public/assets/hero.jpeg" alt="Task Board" width="100%" />
+      <br /><sub>Kanban task board with drag-and-drop</sub>
+    </td>
+  </tr>
+</table>
+
+> **Note:** Replace these screenshots with actual app screenshots before publishing. The hero image is used as placeholder above.
+
 - **Chat** — Full chat interface with streaming, tool call display, and per-session model selection
-- **Agent Pool** — Manage Hermes agent profiles, change models, monitor status
 - **Task Board** — Kanban board backed by Hermes native tasks (drag & drop, create, edit, delete)
 - **Cron Jobs** — Schedule and manage recurring Hermes tasks from the UI
 - **Obsidian Vault** — Browse and search notes directly from Hermes Express

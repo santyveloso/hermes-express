@@ -115,13 +115,23 @@ export default function TaskDetailPanel({ task, onClose }: Props) {
   const pollRef = useRef<number | null>(null)
   const mountedRef = useRef(true)
   const feedEndRef = useRef<HTMLDivElement>(null)
+  const feedContainerRef = useRef<HTMLDivElement>(null)
+  const userScrolledAwayRef = useRef(false)
 
-  // Auto-scroll to latest events
+  // Auto-scroll to latest events (but not if user scrolled away)
   useEffect(() => {
-    if (feedEndRef.current) {
+    if (feedEndRef.current && !userScrolledAwayRef.current) {
       feedEndRef.current.scrollIntoView({ behavior: 'smooth', block: 'end' })
     }
   }, [agentFeeds])
+
+  // Track manual scrolling
+  const handleFeedScroll = useCallback(() => {
+    const el = feedContainerRef.current
+    if (!el) return
+    const distFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight
+    userScrolledAwayRef.current = distFromBottom > 100
+  }, [])
 
   // Fetch result and agent progress
   useEffect(() => {
@@ -334,7 +344,7 @@ export default function TaskDetailPanel({ task, onClose }: Props) {
         </div>
 
         {/* Content */}
-        <div className="flex-1 overflow-y-auto p-4 space-y-4">
+        <div ref={feedContainerRef} onScroll={handleFeedScroll} className="flex-1 overflow-y-auto p-4 space-y-4">
           {/* Description */}
           {task.description && (
             <Section title="Description" icon={<FileText className="w-3.5 h-3.5" />}>

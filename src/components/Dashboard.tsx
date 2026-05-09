@@ -71,9 +71,9 @@ export default function Dashboard() {
   const [health, setHealth] = useState<HealthDetailed | null>(null)
   const [fetchFailed, setFetchFailed] = useState(false)
   const { sessions, messagesBySession } = useChatStore()
-  const { jobs: cronJobs, fetchJobs: fetchCronJobs, loading: cronLoading } = useCronStore()
-  const { tasks, fetchFromBridge: fetchTasksFromBridge } = useTasksStore()
-  const { agents, fetchFromBridge: fetchAgentsFromBridge } = useAgentsStore()
+  const { jobs: cronJobs, loading: cronLoading } = useCronStore()
+  const { tasks } = useTasksStore()
+  const { agents } = useAgentsStore()
 
   useEffect(() => {
     const load = async () => {
@@ -81,9 +81,9 @@ export default function Dashboard() {
         const [m, h] = await Promise.all([
           fetchDashboardMetrics(),
           fetchHealthDetailed(),
-          fetchCronJobs(),
-          fetchTasksFromBridge(),
-          fetchAgentsFromBridge(),
+          useCronStore.getState().fetchJobs(),
+          useTasksStore.getState().fetchFromBridge(),
+          useAgentsStore.getState().fetchFromBridge(),
         ])
         setMetrics(m)
         setHealth(h)
@@ -98,7 +98,7 @@ export default function Dashboard() {
     load()
     const interval = setInterval(load, 15000)
     return () => clearInterval(interval)
-  }, [fetchAgentsFromBridge, fetchCronJobs, fetchTasksFromBridge])
+  }, [])
 
   if (loading) {
     return (

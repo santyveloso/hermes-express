@@ -43,6 +43,9 @@ API_KEY = os.environ.get("VITE_HERMES_API_KEY") or os.environ.get("API_SERVER_KE
 GATEWAY_BASE = os.environ.get("HERMES_GATEWAY_BASE", "http://127.0.0.1:8642")
 DB_PATH = os.environ.get("HERMES_EXPRESS_DB") or os.path.expanduser("~/hermes-data/hermes-express.db")
 KANBAN_DB_PATH = os.path.expanduser("~/hermes-data/kanban.db")
+VAULT_BASE = os.environ.get("OBSIDIAN_VAULT_PATH", "")
+MAX_BODY_SIZE = 5 * 1024 * 1024  # 5MB max request body
+_ALLOWED_RUN_FIELDS = frozenset({"status", "output", "error", "gateway_run_id", "updated_at"})
 # Re-entrant because some handlers call DB helpers (for example next_task_number())
 # while already holding the app DB lock. A plain Lock deadlocked /v1/tasks and
 # then blocked the single-threaded HTTP server for every other endpoint.
@@ -222,6 +225,40 @@ def init_db():
         pass
     conn.execute("PRAGMA journal_mode=WAL;")
 
+    # Also initialize kanban.db with its schema
+    init_kanban_db()
+
+
+def init_kanban_db():
+    """Ensure kanban.db exists with the correct schema."""
+    try:
+        os.makedirs(os.path.dirname(KANBAN_DB_PATH), exist_ok=True)
+        kb = sqlite3.connect(KANBAN_DB_PATH, timeout=2)
+        kb.executescript("""
+        PRAGMA journal_mode=WAL;
+        CREATE TABLE IF NOT EXISTS tasks (
+            id TEXT PRIMARY KEY,
+            title TEXT NOT NULL DEFAULT '',
+            description TEXT DEFAULT '',
+            status TEXT NOT NULL DEFAULT 'todo',
+            priority TEXT DEFAULT 'medium',
+            agent_id TEXT,
+            column_id TEXT,
+            sort_order INTEGER DEFAULT 0,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS task_tags (
+            task_id TEXT NOT NULL,
+            tag TEXT NOT NULL,
+            PRIMARY KEY (task_id, tag)
+        );
+        """)
+        kb.commit()
+        kb.close()
+    except Exception as e:
+        print(f"[bridge] Warning: could not init kanban.db: {e}", file=sys.stderr)
+
 
 def now_iso():
     return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
@@ -258,11 +295,11 @@ def get_session_messages(session_id):
                ORDER BY created_at ASC, rowid ASC""",
             (session_id,),
         ).fetchall()
-        ordered = []
-        seen = set()
         run_msg_ids = set()
         for run in run_rows:
             run_msg_ids.update([run["user_message_id"], run["assistant_message_id"]])
+        ordered = []
+        seen = set()
         # Walk the chronological message list. For messages that are the
         # user message in an app_runs pair, emit user+assistant together
         # so turns stay contiguous.
@@ -314,10 +351,18 @@ def upsert_session(sess):
     updated = sess.get("updated_at") or ts
     title = sess.get("title") or f"Chat {time.strftime('%H:%M:%S')}"
     with _db_lock, db() as conn:
-        conn.execute("""INSERT INTO sessions(id,title,created_at,updated_at,model,folder_id,message_count,hidden)
-                      VALUES(?,?,?,?,?,?,COALESCE(?,0),COALESCE(?,0))
-                      ON CONFLICT(id) DO UPDATE SET title=excluded.title, updated_at=excluded.updated_at, model=excluded.model, folder_id=excluded.folder_id, hidden=excluded.hidden""",
-                     (sid, title, created, updated, sess.get("model"), sess.get("folderId"), sess.get("message_count"), sess.get("hidden", 0)))
+        # Only include hidden in UPDATE if explicitly provided (preserve existing value otherwise)
+        hidden_val = sess.get("hidden")  # None if not provided
+        if hidden_val is not None:
+            conn.execute("""INSERT INTO sessions(id,title,created_at,updated_at,model,folder_id,message_count,hidden)
+                          VALUES(?,?,?,?,?,?,COALESCE(?,0),COALESCE(?,0))
+                          ON CONFLICT(id) DO UPDATE SET title=excluded.title, updated_at=excluded.updated_at, model=excluded.model, folder_id=excluded.folder_id, hidden=excluded.hidden""",
+                         (sid, title, created, updated, sess.get("model"), sess.get("folderId"), sess.get("message_count"), hidden_val))
+        else:
+            conn.execute("""INSERT INTO sessions(id,title,created_at,updated_at,model,folder_id,message_count,hidden)
+                          VALUES(?,?,?,?,?,?,COALESCE(?,0),0)
+                          ON CONFLICT(id) DO UPDATE SET title=excluded.title, updated_at=excluded.updated_at, model=excluded.model, folder_id=excluded.folder_id""",
+                         (sid, title, created, updated, sess.get("model"), sess.get("folderId"), sess.get("message_count")))
     return {"id": sid, "title": title, "created_at": created, "updated_at": updated, "model": sess.get("model"), "folderId": sess.get("folderId"), "message_count": sess.get("message_count", 0)}
 
 
@@ -373,9 +418,13 @@ def create_app_chat_run(body):
     messages = get_session_messages(session_id)
     user_id = body.get("user_message_id") or f"msg_{uuid.uuid4().hex[:12]}"
     assistant_id = body.get("assistant_message_id") or f"stream_{uuid.uuid4().hex[:12]}"
-    user_msg = {"id": user_id, "role": "user", "content": content, "created_at": ts, "audioData": audio_data}
-    # Use ISO 8601 with microsecond offset for ordering (valid timestamp unlike _999999 hack)
-    assistant_ts = f"{ts.split('Z')[0]}.999Z" if 'Z' in ts else f"{ts}.999"
+    # Use ISO 8601 with milliseconds. Assistant gets .999 to ensure it sorts AFTER
+    # the user message chronologically (important for get_session_messages pairing logic).
+    # Format: 2026-05-09T20:15:04.000Z (user) / 2026-05-09T20:15:04.999Z (assistant)
+    base_ts = ts.rstrip('Z')
+    user_ts = f"{base_ts}.000Z"
+    assistant_ts = f"{base_ts}.999Z"
+    user_msg = {"id": user_id, "role": "user", "content": content, "created_at": user_ts, "audioData": audio_data}
     assistant_msg = {"id": assistant_id, "role": "assistant", "content": "", "created_at": assistant_ts}
     replace_session_messages(session_id, [*messages, user_msg, assistant_msg])
     run_id = f"app_run_{uuid.uuid4().hex[:12]}"
@@ -394,6 +443,10 @@ def get_app_run(run_id):
 
 def update_app_run(run_id, **fields):
     if not fields: return
+    # Whitelist column names to prevent SQL injection via dict keys
+    bad = [k for k in fields if k not in _ALLOWED_RUN_FIELDS]
+    if bad:
+        raise ValueError(f"disallowed field(s): {bad}")
     fields["updated_at"] = now_iso()
     cols = ", ".join(f"{k}=?" for k in fields)
     vals = [*fields.values(), run_id]
@@ -466,7 +519,7 @@ def archive_task(task_id):
 
 def unarchive_task(task_id):
     with _db_lock, db() as conn:
-        conn.execute("UPDATE task_results SET archived=0, archived_at=NULL WHERE task_id=?")
+        conn.execute("UPDATE task_results SET archived=0, archived_at=NULL WHERE task_id=?", (task_id,))
 
 
 def get_task_result(task_id):
@@ -620,13 +673,13 @@ def finalize_app_run(run_id, status, output="", error_msg=None):
     run = get_app_run(run_id)
     if not run: return
     final = output or (f"Error: {error_msg}" if error_msg else "")
-    msgs = get_session_messages(run["session_id"])
-    updated = []
-    for m in msgs:
-        if m.get("id") == run["assistant_message_id"]:
-            m = {**m, "content": final or "..."}
-        updated.append(m)
-    replace_session_messages(run["session_id"], updated)
+    # Instead of using replace_session_messages (which deletes and re-inserts all messages),
+    # directly update the assistant message content in the DB.
+    with _db_lock, db() as conn:
+        conn.execute(
+            "UPDATE messages SET content=? WHERE id=? AND session_id=?",
+            (final, run["assistant_message_id"], run["session_id"])
+        )
     update_app_run(run_id, status=status, output=output, error=error_msg)
     persist_run_event(run_id, f"run.{status}", {"output": output, "error": error_msg})
     # If this run was for a task, check if all agent runs for that task are done
@@ -659,14 +712,14 @@ def app_run_worker(run_id):
             persist_run_event(run_id, persist_event_type, data)
             if "delta" in data:
                 accumulated_output += (data["delta"] or "")
-            if data.get("event") == "run.completed":
-                final_output = data.get("output") or accumulated_output
-                finalize_app_run(run_id, "completed", final_output)
-            elif data.get("event") in ("run.failed", "run.cancelled"):
-                finalize_app_run(run_id, data.get("event").split(".")[1], accumulated_output, data.get("error") or data.get("event"))
-            # Also check SSE event type for raw completed events
-            if evt_type == "run.completed":
-                finalize_app_run(run_id, "completed", data.get("output") or accumulated_output)
+            if data.get("event") in ("run.completed", "run.failed", "run.cancelled") or evt_type in ("run.completed", "run.failed", "run.cancelled"):
+                is_terminal = data.get("event") or evt_type or ""
+                if "completed" in is_terminal:
+                    finalize_app_run(run_id, "completed", data.get("output") or accumulated_output)
+                elif "failed" in is_terminal:
+                    finalize_app_run(run_id, "failed", accumulated_output, data.get("error") or "")
+                elif "cancelled" in is_terminal:
+                    finalize_app_run(run_id, "cancelled", accumulated_output, data.get("error") or "")
 
         try:
             gateway_sse_stream(f"/v1/runs/{gateway_run_id}/events", handle_sse_event, timeout=120)
@@ -1116,6 +1169,18 @@ class Handler(BaseHTTPRequestHandler):
     def _error(self, msg, status=500): self._json({"error": msg}, status)
     def do_OPTIONS(self): self._json({})
 
+    def _is_safe_vault_path(self, p):
+        """Check that a path is inside the configured vault directory."""
+        vault = VAULT_BASE or os.environ.get("HERMES_VAULT_PATH", "")
+        if not vault:
+            return True  # no vault configured, allow (read-only check)
+        try:
+            real = os.path.realpath(p)
+            vault_real = os.path.realpath(vault)
+            return real.startswith(vault_real + "/") or real == vault_real
+        except Exception:
+            return False
+
     def _handle_agent_action(self, profile, action):
         if not action:
             return self._json({"error": f"Unknown action: {action}"}, 400)
@@ -1260,6 +1325,8 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/v1/vault/list":
             p = parse_qs(urlparse(self.path).query).get("path", [""])[0]
             if not p: return self._json({"entries": []})
+            if not self._is_safe_vault_path(p):
+                return self._json({"error": "path outside vault"}, 403)
             try:
                 entries = [{"name": e.name, "path": e.path, "is_dir": e.is_dir(), "is_markdown": e.name.endswith(".md"), "size": e.stat().st_size}
                            for e in os.scandir(p) if not e.name.startswith(".")]
@@ -1270,14 +1337,19 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/v1/vault/read":
             p = parse_qs(urlparse(self.path).query).get("path", [""])[0]
             if not p: return self._json({"error": "path required"}, 400)
+            if not self._is_safe_vault_path(p):
+                return self._json({"error": "path outside vault"}, 403)
             try:
                 with open(p, encoding="utf-8") as f: return self._json({"content": f.read()})
             except Exception as e: return self._json({"error": str(e)}, 500)
 
         if path == "/v1/vault/search":
             q = parse_qs(urlparse(self.path).query)
-            sq, root = q.get("q", [""])[0], q.get("root", [os.path.expanduser("~")])[0]
+            sq = q.get("q", [""])[0]
+            root = q.get("root", [os.path.expanduser("~")])[0]
             if not sq: return self._json({"results": []})
+            if root and not self._is_safe_vault_path(root):
+                return self._json({"results": [], "error": "search root outside vault"}, 403)
             results = []
             try:
                 for dirpath, dirs, files in os.walk(root):

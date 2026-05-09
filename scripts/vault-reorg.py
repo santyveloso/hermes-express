@@ -3,7 +3,7 @@
 import os, json, time
 from datetime import datetime
 
-VAULT = "/mnt/c/Users/duart/Desktop/Hermes/Hermes"
+VAULT = os.environ.get("HERMES_VAULT_PATH") or os.environ.get("VITE_OBSIDIAN_VAULT_PATH") or os.path.expanduser("~/Documents/Obsidian Vault")
 IGNORE_DIRS = {"Skills", "Telegram Sessions", ".obsidian", "node_modules", ".git", "Archive"}
 IGNORE_FILES = {"_hermes-snapshot.md"}
 

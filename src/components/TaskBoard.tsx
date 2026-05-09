@@ -9,9 +9,11 @@ import TaskForm from './TaskForm'
 import TaskDetailPanel from './TaskDetailPanel'
 import OfflineBanner, { onBridgeReconnect } from './OfflineBanner'
 import { startTaskExecution } from '../lib/bridge'
-import { Plus, Search, Archive } from 'lucide-react'
+import { Plus, Search, Archive, ClipboardList } from 'lucide-react'
 import { useToastStore } from '../stores/toastStore'
 import { useNotificationStore } from '../stores/notificationStore'
+import EmptyState from './EmptyState'
+import { t } from '../lib/i18n'
 
 interface TaskBoardProps {
   onNavigate?: (view: 'archive') => void
@@ -244,6 +246,39 @@ export default function TaskBoard({ onNavigate }: TaskBoardProps) {
             <span className="text-[11px] text-[var(--text-muted)]">Loading tasks...</span>
           </div>
         </div>
+      ) : tasks.length === 0 ? (
+        <EmptyState
+          icon={<ClipboardList className="w-7 h-7" />}
+          title={t('tasks_no_tasks')}
+          description="Create your first task to start organizing work. Pick a template below or add one manually."
+          action={{ label: 'Create Task', onClick: () => setShowForm(true) }}
+          examples={[
+            {
+              label: 'Plan a marketing campaign',
+              onClick: () => {
+                createTask({ title: 'Plan a marketing campaign' }).then(() => addToast('Created: Plan a marketing campaign', 'success'))
+              },
+            },
+            {
+              label: 'Organize weekly goals',
+              onClick: () => {
+                createTask({ title: 'Organize weekly goals' }).then(() => addToast('Created: Organize weekly goals', 'success'))
+              },
+            },
+            {
+              label: 'Research competitor analysis',
+              onClick: () => {
+                createTask({ title: 'Research competitor analysis' }).then(() => addToast('Created: Research competitor analysis', 'success'))
+              },
+            },
+            {
+              label: 'Set up daily standup notes',
+              onClick: () => {
+                createTask({ title: 'Set up daily standup notes' }).then(() => addToast('Created: Set up daily standup notes', 'success'))
+              },
+            },
+          ]}
+        />
       ) : (
         <DndContext sensors={sensors} onDragStart={handleDragStart} onDragEnd={handleDragEnd}>
           <div className="flex-1 overflow-x-auto flex gap-3 p-3">

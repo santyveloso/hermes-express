@@ -136,6 +136,21 @@ const LOCALES: Record<string, TranslationMap> = {
     settings_api_key: 'API Key',
     settings_version: 'Version',
 
+    // Suggestion chips
+    chat_suggestion_summarize: 'Summarize my tasks for today',
+    chat_suggestion_new_task: 'Create a new task',
+    chat_suggestion_plan_week: 'Help me plan my week',
+    chat_suggestion_whats_new: "What's new?",
+
+    // Slash commands
+    chat_slash_commands: 'Commands',
+    chat_slash_task: '/task [title] — Create a task',
+    chat_slash_help: '/help — Show help',
+    chat_slash_clear: '/clear — Clear chat',
+
+    // Empty State
+    empty_state_suggestions: 'Try starting with:',
+
     // Common
     common_loading: 'Loading...',
     common_error: 'Error',
@@ -276,6 +291,21 @@ const LOCALES: Record<string, TranslationMap> = {
     settings_language: 'Idioma',
     settings_api_key: 'Chave API',
     settings_version: 'Versão',
+
+    // Suggestion chips
+    chat_suggestion_summarize: 'Resumir as minhas tarefas de hoje',
+    chat_suggestion_new_task: 'Criar uma nova tarefa',
+    chat_suggestion_plan_week: 'Ajuda-me a planear a semana',
+    chat_suggestion_whats_new: 'Novidades?',
+
+    // Slash commands
+    chat_slash_commands: 'Comandos',
+    chat_slash_task: '/task [título] — Criar uma tarefa',
+    chat_slash_help: '/help — Mostrar ajuda',
+    chat_slash_clear: '/clear — Limpar chat',
+
+    // Empty State
+    empty_state_suggestions: 'Sugestões:',
 
     // Common
     common_loading: 'A carregar...',

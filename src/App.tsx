@@ -8,6 +8,7 @@ import ResizableHandle from './components/ResizableHandle'
 import TopBar from './components/TopBar'
 import type { ViewType } from './components/SessionSidebar'
 import ChatView from './components/ChatView'
+import HomePage from './components/HomePage'
 import VaultBrowser from './components/VaultBrowser'
 import Dashboard from './components/Dashboard'
 import AgentPool from './components/AgentPool'
@@ -47,7 +48,7 @@ export default function App() {
   const [error, setError] = useState<Error | null>(null)
   const [activeView, setActiveView] = useState<ViewType>(() => {
     const saved = typeof window !== 'undefined' ? localStorage.getItem('hermes-active-view') : null
-    return (saved && ['chat','vault','dashboard','tasks','agents','swarm','cron','settings','archive'].includes(saved)) ? saved as ViewType : 'chat'
+    return (saved && ['home','chat','vault','dashboard','tasks','agents','swarm','cron','settings','archive'].includes(saved)) ? saved as ViewType : 'home'
   })
   const [showEmergency, setShowEmergency] = useState(false)
   const [showChangelog, setShowChangelog] = useState(false)
@@ -95,7 +96,7 @@ export default function App() {
       const ctrl = e.ctrlKey || e.metaKey
       if (!ctrl) return
       switch (e.key) {
-        case '1': e.preventDefault(); setActiveView('chat'); break
+        case '1': e.preventDefault(); setActiveView('home'); break
         case '2': e.preventDefault(); setActiveView('tasks'); break
         case '3': e.preventDefault(); setActiveView('agents'); break
         case '4': e.preventDefault(); setActiveView('swarm'); break
@@ -129,8 +130,8 @@ export default function App() {
   }, [])
 
   const viewTitle: Record<ViewType, string> = {
-    chat: 'Chat', vault: 'Obsidian Vault', dashboard: 'Dashboard',
-    tasks: 'Task Board', agents: 'Agent Pool', swarm: 'Swarm Debates', cron: 'Cron Jobs', settings: 'Settings',
+    home: 'Home', chat: 'Chat', vault: 'Obsidian Vault', dashboard: 'Insights',
+    tasks: 'Task Board', agents: 'Team', swarm: 'Swarm Debates', cron: 'Automation', settings: 'Settings',
     archive: 'Archive',
   }
 
@@ -186,6 +187,11 @@ export default function App() {
 
         {/* Main content */}
         <div className="flex-1 overflow-hidden relative">
+          <div className={`absolute inset-0 ${
+            activeView === 'home' ? '' : 'invisible pointer-events-none'
+          }`}>
+            <HomePage onNavigate={(v) => setActiveView(v as any)} onCreateTask={() => { setActiveView('tasks') }} />
+          </div>
           <div className={`absolute inset-0 ${
             activeView === 'chat' ? '' : 'invisible pointer-events-none'
           }`}>
