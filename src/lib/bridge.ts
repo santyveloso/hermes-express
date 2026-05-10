@@ -149,6 +149,48 @@ export async function fetchBridgeStatus(): Promise<{ agents: BridgeAgent[]; task
   } catch { return { agents: [], task_count: 0, agent_count: 0 } }
 }
 
+export interface SetupStatus {
+  setup_complete: boolean
+  env_path: string
+  gateway_base: string
+  api_key_present: boolean
+  hermes_home: string
+  hermes_agent_root: string
+  express_db: string
+  kanban_db: string
+  vault_path: string
+  vault_exists: boolean
+  include_paths: string
+}
+
+export async function fetchSetupStatus(): Promise<SetupStatus | null> {
+  try {
+    const res = await fetch(`${BRIDGE_BASE}/v1/setup/status`, { headers: headers() })
+    if (!res.ok) return null
+    return await res.json()
+  } catch { return null }
+}
+
+export async function saveExpressSettings(settings: {
+  apiEndpoint: string
+  apiKey: string
+  vaultPath: string
+  includePaths?: string
+}): Promise<{ ok: boolean; error?: string; config?: SetupStatus }> {
+  try {
+    const res = await fetch(`${BRIDGE_BASE}/v1/setup/config`, {
+      method: 'POST',
+      headers: headers(),
+      body: JSON.stringify(settings),
+    })
+    const data = await res.json().catch(() => ({}))
+    if (!res.ok) return { ok: false, error: data.error || `HTTP ${res.status}` }
+    return { ok: Boolean(data.ok), error: data.error, config: data.config }
+  } catch (e) {
+    return { ok: false, error: String(e) }
+  }
+}
+
 export interface ProfileConfig {
   name: string
   model: string

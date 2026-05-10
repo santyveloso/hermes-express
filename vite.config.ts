@@ -1,10 +1,28 @@
-import { defineConfig } from 'vite'
+import { defineConfig, loadEnv } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 import { spawn } from 'child_process'
 import path from 'path'
 import fs from 'fs'
 import os from 'os'
+import net from 'net'
+
+const isPortListening = (port: number, host = '127.0.0.1') => new Promise<boolean>((resolve) => {
+  const socket = net.createConnection({ port, host })
+  socket.setTimeout(500)
+  socket.once('connect', () => {
+    socket.destroy()
+    resolve(true)
+  })
+  socket.once('timeout', () => {
+    socket.destroy()
+    resolve(false)
+  })
+  socket.once('error', () => resolve(false))
+})
+
+const env = loadEnv(process.env.NODE_ENV || 'development', process.cwd(), '')
+const gatewayTarget = env.HERMES_GATEWAY_BASE || 'http://localhost:8642'
 
 export default defineConfig({
   plugins: [
@@ -18,8 +36,13 @@ export default defineConfig({
         let shuttingDown = false
         let restartTimer: NodeJS.Timeout | null = null
 
-        const startBridge = () => {
+        const startBridge = async () => {
           if (shuttingDown) return
+          if (bridgeProcess && !bridgeProcess.killed) return
+          if (await isPortListening(8643)) {
+            console.log('[bridge] Reusing existing bridge on http://127.0.0.1:8643')
+            return
+          }
           const bridgePath = path.resolve(__dirname, 'bridge.py')
           const outPath = path.resolve(__dirname, 'bridge.log')
           const out = fs.openSync(outPath, 'a')
@@ -38,6 +61,7 @@ export default defineConfig({
           bridgeProcess = spawn(venvPython, [bridgePath], {
             stdio: ['ignore', out, out],
             detached: false,
+            env: { ...process.env, ...env },
           })
           bridgeProcess.on('error', (err) => {
             console.error('[bridge] Failed to start:', err.message)
@@ -46,12 +70,12 @@ export default defineConfig({
             bridgeProcess = null
             if (!shuttingDown) {
               console.warn(`[bridge] Exited (${code ?? signal ?? 'unknown'}), restarting in 2s...`)
-              restartTimer = setTimeout(startBridge, 2000)
+              restartTimer = setTimeout(() => void startBridge(), 2000)
             }
           })
         }
 
-        startBridge()
+        void startBridge()
 
         const stopBridge = () => {
           shuttingDown = true
@@ -82,7 +106,7 @@ export default defineConfig({
     },
     proxy: {
       '/api': {
-        target: 'http://localhost:8642',
+        target: gatewayTarget,
         changeOrigin: true,
         rewrite: (path) => path.replace(/^\/api/, ''),
       },

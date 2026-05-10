@@ -60,6 +60,16 @@ export default function App() {
   useEffect(() => {
     try { localStorage.setItem('hermes-active-view', activeView) } catch {}
   }, [activeView])
+
+  // Listen for dashboard click-through navigation events
+  useEffect(() => {
+    const handler = (e: Event) => {
+      const detail = (e as CustomEvent).detail
+      if (detail?.view) setActiveView(detail.view)
+    }
+    window.addEventListener('hermes-navigate', handler)
+    return () => window.removeEventListener('hermes-navigate', handler)
+  }, [])
   const { send, sessions } = useChatStore()
 
   useEffect(() => {

@@ -3,7 +3,7 @@ import { useChatStore } from '../stores/chatStore'
 import MessageBubble from './MessageBubble'
 import ChatInput from './ChatInput'
 import type { ViewType } from './SessionSidebar'
-import { Upload, ChevronDown, Search, X, ChevronLeft, ChevronRight, MessageSquare } from 'lucide-react'
+import { Upload, ChevronDown, Search, X, ChevronLeft, ChevronRight, MessageSquare, Download } from 'lucide-react'
 import EmptyState from './EmptyState'
 import { t } from '../lib/i18n'
 
@@ -21,18 +21,8 @@ export default function ChatView({ micTrigger, onNavigate }: { micTrigger?: numb
 
   const messages = activeSessionId ? messagesBySession[activeSessionId] || [] : []
 
-  // Build thought content from streaming thinkingSteps (tool calls)
-  const streamingThought = isStreaming && thinkingSteps.length > 0
-    ? thinkingSteps
-        .filter(s => s.type === 'tool_call' || s.type === 'tool_result')
-        .map(s => {
-          if (s.type === 'tool_call') return `${s.emoji || '🔧'} Running ${s.label || s.tool}...`
-          if (s.type === 'tool_result') return `${s.emoji || '✅'} ${s.label || s.tool} completed`
-          return ''
-        })
-        .filter(Boolean)
-        .join('\n')
-    : ''
+  // Use reasoning text directly from thoughtContent — tool call count shown separately via toolCallCount badge
+  const streamingThought = ss?.thoughtContent || ''
 
   const messagesEndRef = useRef<HTMLDivElement>(null)
   const messagesContainerRef = useRef<HTMLDivElement>(null)

@@ -1,4 +1,4 @@
-// Vault API — reads the Obsidian vault via Tauri IPC or bridge fallback
+// Vault API — reads and writes the Obsidian vault via bridge
 import { invoke } from '@tauri-apps/api/core'
 
 const isTauri = typeof window !== 'undefined' && ('__TAURI__' in window || '__TAURI_INTERNALS__' in window)
@@ -24,6 +24,27 @@ async function bridgeFetch(path: string): Promise<any> {
   try {
     const res = await fetch(`${BRIDGE_BASE}${path}`, { headers: headers() })
     if (!res.ok) return null
+    return await res.json()
+  } catch { return null }
+}
+
+async function bridgePost(path: string, body: Record<string, any>): Promise<any> {
+  try {
+    const res = await fetch(`${BRIDGE_BASE}${path}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...headers() },
+      body: JSON.stringify(body),
+    })
+    return await res.json()
+  } catch { return null }
+}
+
+async function bridgeDelete(path: string): Promise<any> {
+  try {
+    const res = await fetch(`${BRIDGE_BASE}${path}`, {
+      method: 'DELETE',
+      headers: headers(),
+    })
     return await res.json()
   } catch { return null }
 }
@@ -74,4 +95,26 @@ export async function searchVault(query: string, root?: string): Promise<VaultEn
   }
   const data = await bridgeFetch(`/v1/vault/search?q=${encodeURIComponent(query)}&root=${encodeURIComponent(root || '')}`)
   return data?.results || []
+}
+
+/** Write content to a vault file (create or overwrite). Path relative to vault root. */
+export async function writeVaultFile(path: string, content: string): Promise<{ ok: boolean; error?: string }> {
+  const resolved = await resolveVaultPath(path)
+  const data = await bridgePost('/v1/vault/write', { path: resolved, content })
+  return { ok: !!data?.ok, error: data?.error }
+}
+
+/** Rename or move a vault file. Both paths relative to vault root. */
+export async function renameVaultFile(oldPath: string, newPath: string): Promise<{ ok: boolean; error?: string }> {
+  const resolvedOld = await resolveVaultPath(oldPath)
+  const resolvedNew = await resolveVaultPath(newPath)
+  const data = await bridgePost('/v1/vault/rename', { old_path: resolvedOld, new_path: resolvedNew })
+  return { ok: !!data?.ok, error: data?.error }
+}
+
+/** Delete a vault file. Path relative to vault root. */
+export async function deleteVaultFile(path: string): Promise<{ ok: boolean; error?: string }> {
+  const resolved = await resolveVaultPath(path)
+  const data = await bridgeDelete(`/v1/vault/delete?path=${encodeURIComponent(resolved)}`)
+  return { ok: !!data?.ok, error: data?.error }
 }

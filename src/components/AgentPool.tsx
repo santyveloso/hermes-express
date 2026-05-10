@@ -3,7 +3,7 @@ import { useAgentsStore, AGENT_PROFILES } from '../stores/agentsStore'
 import { fetchModelCatalog, fetchProfileConfig, providerForModel, updateProfileModel, type ModelCatalog } from '../lib/bridge'
 import { type AgentStatus } from '../types/multiagent'
 import { motion } from 'motion/react'
-import { Square, Snowflake, RotateCcw, Skull, Plus, Settings, X, Sparkles, Terminal, Palette, PenTool, Cog, ShieldCheck, Bot, type LucideIcon } from 'lucide-react'
+import { Square, Snowflake, RotateCcw, Skull, Plus, Settings, X, Sparkles, Terminal, Palette, PenTool, Cog, ShieldCheck, Bot } from 'lucide-react'
 import EmptyState from './EmptyState'
 import { t } from '../lib/i18n'
 
@@ -22,7 +22,9 @@ const MODE_LABELS: Record<string, string> = {
   acp: 'External',
 }
 
-const PROFILE_ICONS: Record<string, LucideIcon> = {
+type AgentPoolIcon = typeof Sparkles
+
+const PROFILE_ICONS: Record<string, AgentPoolIcon> = {
   orchestrator: Sparkles,
   research: Sparkles,
   code: Terminal,
@@ -416,7 +418,7 @@ function Metric({ label, value }: { label: string; value: string }) {
   )
 }
 
-function ActionBtn({ icon: Icon, label, color, onClick }: { icon: LucideIcon; label: string; color: string; onClick: () => void }) {
+function ActionBtn({ icon: Icon, label, color, onClick }: { icon: AgentPoolIcon; label: string; color: string; onClick: () => void }) {
   return (
     <button
       onClick={onClick}

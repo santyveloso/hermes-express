@@ -91,6 +91,8 @@ interface ChatStore {
   clearActiveSession: () => void
   deleteMessage: (sessionId: string, messageId: string) => void
   regenerate: (sessionId: string, messageId: string) => void
+  forkConversation: (sessionId: string) => string | null
+  reorderSession: (sessionId: string, targetId: string) => void
 
   // Search
   searchSessions: (query: string) => SessionSearchResult[]
@@ -159,10 +161,6 @@ export const useChatStore = create<ChatStore>((set, get) => {
       set((s) => {
         const existing = s.streamingBySession[sessionId]
         if (!existing) return s
-        const stepText = step.type === 'tool_call'
-          ? `${step.emoji} Running ${step.label || step.tool}...`
-          : `${step.emoji} ${step.label || step.tool} completed`
-        const prevThought = existing.thoughtContent || ''
         const toolDelta = step.type === 'tool_call' ? 1 : -1
         return {
           streamingBySession: {
@@ -170,7 +168,7 @@ export const useChatStore = create<ChatStore>((set, get) => {
             [sessionId]: {
               ...existing,
               thinkingSteps: [...existing.thinkingSteps, step],
-              thoughtContent: stepText && !prevThought.includes(stepText) ? (prevThought ? `${prevThought}\n${stepText}` : stepText) : prevThought,
+              // Don't append tool call text to thoughtContent — only reasoning goes there
               activeToolCount: Math.max(0, (existing.activeToolCount || 0) + toolDelta),
             },
           },
@@ -700,6 +698,48 @@ export const useChatStore = create<ChatStore>((set, get) => {
 
     // Re-send the user message
     setTimeout(() => get().send(userMsg.content, { audioUrl: userMsg.audioUrl, audioData: userMsg.audioData }), 50)
+  },
+
+  forkConversation: (sessionId) => {
+    const { sessions, messagesBySession } = get()
+    const source = sessions.find(s => s.id === sessionId)
+    if (!source) return null
+    const msgs = messagesBySession[sessionId] || []
+    const newId = `fork-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+    const newSession: Session = {
+      id: newId,
+      title: `${source.title} (fork)`,
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+      model: source.model,
+    }
+    const clonedMessages: Message[] = msgs.map(m => ({
+      ...m,
+      id: `${newId}-${Math.random().toString(36).slice(2, 8)}`,
+    }))
+    const newMessages = { ...messagesBySession, [newId]: clonedMessages }
+    persistMessages(newMessages)
+    set((s) => ({
+      sessions: [...s.sessions, newSession],
+      messagesBySession: newMessages,
+      activeSessionId: newId,
+    }))
+    try { localStorage.setItem(ACTIVE_SESSION_KEY, newId) } catch {}
+    return newId
+  },
+
+  reorderSession: (sessionId, targetId) => {
+    const { sessions } = get()
+    const sourceIdx = sessions.findIndex(s => s.id === sessionId)
+    const targetIdx = sessions.findIndex(s => s.id === targetId)
+    if (sourceIdx === -1 || targetIdx === -1) return
+
+    // Move the session to the target position
+    const newSessions = [...sessions]
+    const [moved] = newSessions.splice(sourceIdx, 1)
+    newSessions.splice(targetIdx, 0, moved)
+    persistSessions(newSessions)
+    set({ sessions: newSessions })
   },
 
   searchSessions: (query) => {

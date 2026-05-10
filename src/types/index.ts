@@ -17,6 +17,7 @@ export interface Session {
   model?: string       // per-session model selection
   folderId?: string | null // optional local sidebar folder
   message_count?: number
+  sortOrder?: number   // for manual reorder (0-based, maintained in localStorage)
 }
 
 export interface SessionFolder {

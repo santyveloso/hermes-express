@@ -2,8 +2,8 @@ import { useState, useMemo } from 'react'
 import { useChatStore } from '../stores/chatStore'
 import type { Session, SessionFolder } from '../types'
 import {
-  Plus, MessageSquare, Trash2, Check, X, Search, FileText,
-  PanelLeftClose, PanelLeft, Pencil, Folder, FolderOpen, ChevronRight
+  Plus,  MessageSquare, Trash2, Check, X, Search, FileText,
+  PanelLeftClose, PanelLeft, Pencil, Folder, FolderOpen, ChevronRight, Copy, Download
 } from 'lucide-react'
 import QuickNotesContainer from './QuickNotesContainer'
 
@@ -23,15 +23,15 @@ const primaryNavItems: { id: ViewType; icon: string; label: string }[] = [
   { id: 'home', icon: 'home', label: 'Home' },
   { id: 'chat', icon: 'chat', label: 'Chat' },
   { id: 'tasks', icon: 'assignment', label: 'Tasks' },
-  { id: 'agents', icon: 'smart_toy', label: 'Team' },
+  { id: 'agents', icon: 'smart_toy', label: 'Agents' },
 ]
 
 // Secondary tabs hidden behind "...More" by default
 const secondaryNavItems: { id: ViewType; icon: string; label: string }[] = [
   { id: 'vault', icon: 'account_balance_wallet', label: 'Vault' },
-  { id: 'dashboard', icon: 'dashboard', label: 'Insights' },
-  { id: 'cron', icon: 'calendar_clock', label: 'Automation' },
-  { id: 'swarm', icon: 'group_work', label: 'Swarm' },
+  { id: 'dashboard', icon: 'dashboard', label: 'Dashboard' },
+  { id: 'cron', icon: 'calendar_clock', label: 'Cron Jobs' },
+  { id: 'swarm', icon: 'group_work', label: 'Swarm Debate' },
   { id: 'settings', icon: 'settings', label: 'Settings' },
 ]
 
@@ -71,6 +71,21 @@ export default function SessionSidebar({ activeView, onViewChange, onSendToChat,
     const sessionId = e.dataTransfer.getData('text/session-id') || draggingSessionId
     if (sessionId) moveSessionToFolder(sessionId, folderId)
     setDraggingSessionId(null)
+  }
+  const handleExportSession = (session: Session) => {
+    const msgs = messagesBySession[session.id] || []
+    const lines = [`# ${session.title}`, `> Exported from Hermes Express`, `> ${new Date().toISOString().split('T')[0]}`, '', '']
+    for (const msg of msgs) {
+      const prefix = msg.role === 'user' ? '## 👤 User' : msg.role === 'assistant' ? '## 🤖 Assistant' : '## ⚙️ System'
+      lines.push(`${prefix}\n\n${msg.content}\n`)
+    }
+    const blob = new Blob([lines.join('\n')], { type: 'text/markdown' })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `${session.title.replace(/[^a-zA-Z0-9]/g, '_')}.md`
+    a.click()
+    URL.revokeObjectURL(url)
   }
 
   // Collapsed mode
@@ -188,8 +203,9 @@ export default function SessionSidebar({ activeView, onViewChange, onSendToChat,
             toggleFolder={toggleFolder}
             renameFolder={handleRenameFolder}
             deleteFolder={handleDeleteFolder}
-            handleDropOnFolder={handleDropOnFolder}
-          />
+        handleDropOnFolder={handleDropOnFolder}
+        handleExportSession={handleExportSession}
+      />
         )}
       </div>
 
@@ -237,14 +253,25 @@ interface SessionFolderListProps {
   renameFolder: (folder: SessionFolder) => void
   deleteFolder: (folder: SessionFolder) => void
   handleDropOnFolder: (event: React.DragEvent, folderId: string | null) => void
+  handleExportSession: (session: Session) => void
 }
 
-function SessionFolderList({ sessions, folders, activeSessionId, activeView, editingId, editTitle, setEditTitle, handleSessionClick, handleDelete, handleDoubleClick, handleRenameConfirm, handleRenameCancel, setDraggingSessionId, toggleFolder, renameFolder, deleteFolder, handleDropOnFolder }: SessionFolderListProps) {
+function SessionFolderList({ sessions, folders, activeSessionId, activeView, editingId, editTitle, setEditTitle, handleSessionClick, handleDelete, handleDoubleClick, handleRenameConfirm, handleRenameCancel, setDraggingSessionId, toggleFolder, renameFolder, deleteFolder, handleDropOnFolder, handleExportSession }: SessionFolderListProps) {
   const looseSessions = sessions.filter((s) => !s.folderId)
   const sessionRow = (session: Session) => (
     <div key={session.id}
       draggable={editingId !== session.id}
       onDragStart={(e) => { e.dataTransfer.setData('text/session-id', session.id); setDraggingSessionId(session.id) }}
+      onDragOver={(e) => { e.preventDefault(); e.dataTransfer.dropEffect = 'move' }}
+      onDrop={(e) => {
+        e.preventDefault()
+        const draggedId = e.dataTransfer.getData('text/session-id')
+        if (draggedId && draggedId !== session.id) {
+          // Dragging over another session → reorder
+          useChatStore.getState().reorderSession(draggedId, session.id)
+          setDraggingSessionId(null)
+        }
+      }}
       onDragEnd={() => setDraggingSessionId(null)}
       className={`group flex items-center gap-2 px-3 py-2 rounded-xl text-sm transition-all cursor-pointer ${
         activeSessionId === session.id && activeView === 'chat'
@@ -265,6 +292,8 @@ function SessionFolderList({ sessions, folders, activeSessionId, activeView, edi
         <>
           <span className="truncate flex-1" onDoubleClick={() => handleDoubleClick(session.id, session.title)} title="Double-click to rename; drag to folders">{session.title}</span>
           <button onClick={(e) => { e.stopPropagation(); handleDoubleClick(session.id, session.title) }} className="opacity-0 group-hover:opacity-100 hover:text-[var(--accent)] transition-opacity p-0.5" title="Rename"><Pencil className="w-3 h-3" /></button>
+          <button onClick={(e) => { e.stopPropagation(); useChatStore.getState().forkConversation(session.id) }} className="opacity-0 group-hover:opacity-100 hover:text-[var(--accent)] transition-opacity p-0.5" title="Fork conversation"><Copy className="w-3 h-3" /></button>
+          <button onClick={(e) => { e.stopPropagation(); handleExportSession(session) }} className="opacity-0 group-hover:opacity-100 hover:text-[var(--accent)] transition-opacity p-0.5" title="Export as Markdown"><Download className="w-3 h-3" /></button>
           <button onClick={(e) => handleDelete(e, session.id)} className="opacity-0 group-hover:opacity-100 hover:text-[var(--danger)] transition-opacity p-0.5" title="Delete session"><Trash2 className="w-3 h-3" /></button>
         </>
       )}
@@ -279,6 +308,7 @@ function SessionFolderList({ sessions, folders, activeSessionId, activeView, edi
           <button onClick={() => toggleFolder(folder.id)} className="flex items-center gap-1 flex-1 min-w-0 text-left">
             <ChevronRight className={`w-3 h-3 transition-transform ${folder.collapsed ? '' : 'rotate-90'}`} />
             {folder.collapsed ? <Folder className="w-3.5 h-3.5" /> : <FolderOpen className="w-3.5 h-3.5" />}
+            <span className="text-xs mr-0.5">{(() => { const n = folder.name.toLowerCase(); if (n.includes('bug')||n.includes('fix')) return '🐛'; if (n.includes('feat')||n.includes('feature')) return '✨'; if (n.includes('doc')) return '📝'; if (n.includes('test')) return '🧪'; if (n.includes('urgent')||n.includes('critical')) return '🔥'; if (n.includes('research')||n.includes('investigat')) return '🔬'; if (n.includes('idea')||n.includes('brainstorm')) return '💡'; if (n.includes('archive')||n.includes('old')) return '📦'; return '📁'; })()}</span>
             <span className="truncate font-medium">{folder.name}</span>
             <span className="text-[10px] opacity-70">{items.length}</span>
           </button>

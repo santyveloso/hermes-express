@@ -31,9 +31,7 @@ echo -e "  ${GREEN}✓${NC} npm $(npm -v)"
 command -v python3 >/dev/null 2>&1 || { echo -e "${RED}Python 3 is required.${NC}"; exit 1; }
 echo -e "  ${GREEN}✓${NC} Python 3"
 
-PY_OK=0
-command -v hermes >/dev/null 2>&1 && PY_OK=1
-if [ "$PY_OK" = "1" ]; then
+if command -v hermes >/dev/null 2>&1; then
     echo -e "  ${GREEN}✓${NC} Hermes CLI found"
 else
     echo -e "  ${YELLOW}⚠${NC} Hermes CLI not found — install from https://hermes-agent.nousresearch.com"
@@ -49,45 +47,8 @@ echo -e "  ${GREEN}✓${NC} Dependencies installed"
 # ── 3. Configure environment ────────────────────────────────────────────────────
 
 echo -e "\n${YELLOW}[3/5] Configuring environment...${NC}"
-
-if [ ! -f ".env" ]; then
-    cp .env.example .env
-    echo -e "  ${GREEN}✓${NC} Created .env from .env.example"
-    
-    # Auto-detect Obsidian vault
-    for VAULT in "$HOME/Documents/Obsidian Vault" "$HOME/Obsidian" "$HOME/Documents/Obsidian"; do
-        VAULT_EXPANDED=$(eval echo "$VAULT")
-        if [ -d "$VAULT_EXPANDED" ]; then
-            if [[ "$OSTYPE" == "msys" || "$OSTYPE" == "cygwin" ]]; then
-                VAULT_PATH=$(cygpath -m "$VAULT_EXPANDED" 2>/dev/null || echo "$VAULT_EXPANDED")
-            else
-                VAULT_PATH="$VAULT_EXPANDED"
-            fi
-            echo "VITE_OBSIDIAN_VAULT_PATH=$VAULT_PATH" >> .env
-            echo -e "  ${GREEN}✓${NC} Detected vault at: $VAULT_PATH"
-            break
-        fi
-    done
-    
-    # Auto-detect Hermes API key
-    HERMES_ENV="$HOME/hermes-data/.env"
-    if [ -f "$HERMES_ENV" ]; then
-        API_KEY=$(grep -E '^API_SERVER_KEY=' "$HERMES_ENV" | cut -d= -f2)
-        if [ -n "$API_KEY" ]; then
-            # Check if VITE_HERMES_API_KEY already set in .env
-            if grep -q '^VITE_HERMES_API_KEY=$' .env; then
-                if [[ "$OSTYPE" == "darwin"* ]]; then
-                    sed -i '' "s/^VITE_HERMES_API_KEY=$/VITE_HERMES_API_KEY=$API_KEY/" .env
-                else
-                    sed -i "s/^VITE_HERMES_API_KEY=$/VITE_HERMES_API_KEY=$API_KEY/" .env
-                fi
-                echo -e "  ${GREEN}✓${NC} Auto-detected Hermes API key"
-            fi
-        fi
-    fi
-else
-    echo -e "  ${GREEN}✓${NC} .env already exists"
-fi
+node scripts/setup-config.mjs
+echo -e "  ${GREEN}✓${NC} Environment configured"
 
 # ── 4. Build frontend ──────────────────────────────────────────────────────────
 
@@ -95,7 +56,7 @@ echo -e "\n${YELLOW}[4/5] Building frontend...${NC}"
 if npm run build 2>&1 | tail -1 | grep -q "built in"; then
     echo -e "  ${GREEN}✓${NC} Build successful"
 else
-    echo -e "  ${YELLOW}⚠${NC} Build had issues — check the output above"
+    echo -e "  ${YELLOW}⚠${NC} Build had issues — run npm run build for full output"
 fi
 
 # ── 5. Done ─────────────────────────────────────────────────────────────────────
@@ -113,7 +74,7 @@ echo ""
 echo -e "  ${CYAN}  3. Open in your browser:${NC}"
 echo -e "     http://localhost:5173"
 echo ""
-echo -e "  ${CYAN}  For help, see:${NC}"
-echo -e "     http://localhost:5173 → Settings (Ctrl+8)"
+echo -e "  ${CYAN}  Agent setup prompt generated at:${NC}"
+echo -e "     .hermes/express-setup-prompt.md"
 echo ""
 echo -e "  ${BOLD}Happy prompting!${NC} 🚀"

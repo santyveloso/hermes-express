@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react'
 import { useSettingsStore, type ThemeMode } from '../stores/settingsStore'
-import { fetchModelCatalog, type ModelCatalog } from '../lib/bridge'
+import { fetchModelCatalog, fetchSetupStatus, saveExpressSettings, type ModelCatalog, type SetupStatus } from '../lib/bridge'
+import { useToastStore } from '../stores/toastStore'
 import { motion } from 'motion/react'
-import { Sun, Moon, Sparkles, Save, RotateCcw, Keyboard, Globe, Server, BookOpen, Type, Cpu, Search } from 'lucide-react'
+import { Sun, Moon, Sparkles, Save, RotateCcw, Keyboard, Globe, Server, BookOpen, Type, Cpu, Search, Mic } from 'lucide-react'
 
 const THEMES: { id: ThemeMode; label: string; icon: any; desc: string }[] = [
   { id: 'dark', label: 'Dark', icon: Moon, desc: 'Deep grays, easy on the eyes' },
@@ -12,12 +13,42 @@ const THEMES: { id: ThemeMode; label: string; icon: any; desc: string }[] = [
 
 export default function SettingsPanel() {
   const { settings, updateSettings, resetSettings } = useSettingsStore()
+  const addToast = useToastStore((s) => s.addToast)
   const [catalog, setCatalog] = useState<ModelCatalog>({ providers: [], flat: [] })
+  const [setupStatus, setSetupStatus] = useState<SetupStatus | null>(null)
+  const [saving, setSaving] = useState(false)
   const [modelSearch, setModelSearch] = useState('')
 
   useEffect(() => {
     fetchModelCatalog().then(setCatalog).catch(() => { /* bridge may be unavailable */ })
+    fetchSetupStatus().then((status) => {
+      if (!status) return
+      setSetupStatus(status)
+      updateSettings({
+        apiEndpoint: status.gateway_base || settings.apiEndpoint,
+        vaultPath: status.vault_path || settings.vaultPath,
+        includePaths: status.include_paths || settings.includePaths,
+      })
+    }).catch(() => { /* bridge may be unavailable */ })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
+
+  const handleSaveSettings = async () => {
+    setSaving(true)
+    const result = await saveExpressSettings({
+      apiEndpoint: settings.apiEndpoint,
+      apiKey: settings.apiKey,
+      vaultPath: settings.vaultPath,
+      includePaths: settings.includePaths,
+    })
+    setSaving(false)
+    if (!result.ok) {
+      addToast(`Could not save settings: ${result.error || 'unknown error'}`, 'error', 5000)
+      return
+    }
+    if (result.config) setSetupStatus(result.config)
+    addToast('Settings saved to .env. Restart dev server if endpoint/API key changed.', 'success', 5000)
+  }
 
   // Apply theme on change
   useEffect(() => {
@@ -64,20 +95,34 @@ export default function SettingsPanel() {
             <InputField label="API Key (optional)" value={settings.apiKey} onChange={(v) => updateSettings({ apiKey: v })}
               placeholder="sk-..." type="password" icon={LockIcon} />
             <div className="flex items-center gap-2 rounded-xl bg-[var(--theme-panel)] border border-[var(--theme-border)] px-4 py-2.5">
-              <div className="w-2 h-2 rounded-full bg-[var(--theme-success)]" />
-              <span className="text-xs text-[var(--theme-text)]">Connected to</span>
-              <code className="text-xs font-mono text-[var(--theme-accent)]">{settings.apiEndpoint}</code>
+              <div className={`w-2 h-2 rounded-full ${setupStatus?.api_key_present ? 'bg-[var(--theme-success)]' : 'bg-[var(--theme-warning)]'}`} />
+              <span className="text-xs text-[var(--theme-text)]">Gateway</span>
+              <code className="text-xs font-mono text-[var(--theme-accent)]">{setupStatus?.gateway_base || settings.apiEndpoint}</code>
             </div>
+            {setupStatus?.env_path && (
+              <p className="text-[10px] text-[var(--theme-muted)]">
+                Saved config: <code>{setupStatus.env_path}</code>
+              </p>
+            )}
           </div>
         </Section>
 
         {/* Vault */}
-        <Section icon={BookOpen} title="Obsidian Vault">
-          <InputField label="Vault Path" value={settings.vaultPath} onChange={(v) => updateSettings({ vaultPath: v })}
-            placeholder="/path/to/your/vault" icon={BookOpen} />
-          <p className="text-[10px] text-[var(--theme-muted)] mt-1.5">
-            Used by the Vault Browser to read your notes. Set to your Obsidian vault root.
-          </p>
+        <Section icon={BookOpen} title="Paths">
+          <div className="space-y-3">
+            <InputField label="Vault Path" value={settings.vaultPath} onChange={(v) => updateSettings({ vaultPath: v })}
+              placeholder="/path/to/your/vault" icon={BookOpen} />
+            <InputField label="Extra Project/Context Paths" value={settings.includePaths} onChange={(v) => updateSettings({ includePaths: v })}
+              placeholder="/path/to/repo,/path/to/docs" icon={BookOpen} />
+            <p className="text-[10px] text-[var(--theme-muted)] mt-1.5">
+              Vault is used by the Vault Browser. Extra paths are saved for agents/setup prompts so each machine can include its own repos/docs.
+            </p>
+            {setupStatus?.vault_path && (
+              <p className={`text-[10px] ${setupStatus.vault_exists ? 'text-[var(--theme-success)]' : 'text-[var(--theme-warning)]'}`}>
+                {setupStatus.vault_exists ? 'Vault path exists' : 'Vault path not found'}: <code>{setupStatus.vault_path}</code>
+              </p>
+            )}
+          </div>
         </Section>
 
         {/* Default Model */}
@@ -162,6 +207,35 @@ export default function SettingsPanel() {
           </div>
         </Section>
 
+        {/* Voice */}
+        <Section icon={Mic} title="Voice & Dictation">
+          <div className="space-y-2">
+            <div>
+              <label className="block text-xs font-medium text-[var(--theme-text)] mb-1.5">Dictation Language</label>
+              <select
+                value={settings.voiceLang}
+                onChange={(e) => updateSettings({ voiceLang: e.target.value })}
+                className="w-full rounded-xl border border-[var(--theme-border)] bg-[var(--theme-panel)] px-3 py-2.5 text-xs text-[var(--theme-text)] outline-none focus:border-[var(--theme-accent)]"
+              >
+                <option value="en-US">English (US)</option>
+                <option value="en-GB">English (UK)</option>
+                <option value="pt-PT">Português (Portugal)</option>
+                <option value="pt-BR">Português (Brasil)</option>
+                <option value="es-ES">Español</option>
+                <option value="fr-FR">Français</option>
+                <option value="de-DE">Deutsch</option>
+                <option value="it-IT">Italiano</option>
+                <option value="ja-JP">日本語</option>
+                <option value="zh-CN">中文 (简体)</option>
+                <option value="ko-KR">한국어</option>
+              </select>
+            </div>
+            <p className="text-[10px] text-[var(--theme-muted)]">
+              Uses Web Speech API (Chrome/Edge/Safari). Falls back to local Whisper or OpenAI Whisper API.
+            </p>
+          </div>
+        </Section>
+
         {/* Keyboard Shortcuts */}
         <Section icon={Keyboard} title="Keyboard Shortcuts">
           <div className="space-y-1.5">
@@ -178,9 +252,9 @@ export default function SettingsPanel() {
 
         {/* Actions */}
         <div className="flex gap-3 pt-2">
-          <button onClick={() => { /* TODO: save to .env or API */ }}
-            className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[var(--theme-accent)] text-white text-sm font-medium hover:opacity-90 transition-opacity">
-            <Save className="w-4 h-4" /> Save Settings
+          <button onClick={handleSaveSettings} disabled={saving}
+            className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[var(--theme-accent)] text-white text-sm font-medium hover:opacity-90 disabled:opacity-50 transition-opacity">
+            <Save className="w-4 h-4" /> {saving ? 'Saving…' : 'Save Settings'}
           </button>
           <button onClick={resetSettings}
             className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[var(--theme-panel)] border border-[var(--theme-border)] text-[var(--theme-text)] text-sm hover:bg-[var(--theme-card)] transition-colors">
@@ -189,7 +263,7 @@ export default function SettingsPanel() {
         </div>
 
         <p className="text-[10px] text-[var(--theme-muted)] pt-4 border-t border-[var(--theme-border)]">
-          Hermes Express v0.5.0 · Settings are persisted in localStorage
+          Hermes Express v0.5.0 · Settings persist locally and can be saved to .env for this machine
         </p>
       </motion.div>
     </div>

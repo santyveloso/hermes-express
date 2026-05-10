@@ -8,10 +8,12 @@ export interface Settings {
   model: string
   apiKey: string
   vaultPath: string
+  includePaths: string
   apiEndpoint: string
   chatWidth: 'normal' | 'wide' | 'full'
   autoTitle: boolean
   locale: string
+  voiceLang: string
 }
 
 interface SettingsStore {
@@ -24,11 +26,13 @@ const DEFAULTS: Settings = {
   theme: 'dark',
   model: 'hermes-agent',
   apiKey: '',
-  vaultPath: import.meta.env.VITE_OBSIDIAN_VAULT_PATH || '~/Documents/Obsidian Vault',
-  apiEndpoint: 'http://localhost:8642',
+  vaultPath: import.meta.env.VITE_OBSIDIAN_VAULT_PATH || '',
+  includePaths: import.meta.env.HERMES_EXPRESS_INCLUDE_PATHS || '',
+  apiEndpoint: import.meta.env.HERMES_GATEWAY_BASE || 'http://localhost:8642',
   chatWidth: 'normal',
   autoTitle: true,
   locale: 'en',
+  voiceLang: 'en-US',
 }
 
 export const useSettingsStore = create<SettingsStore>()(

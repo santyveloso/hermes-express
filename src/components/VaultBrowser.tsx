@@ -1,11 +1,11 @@
-import { useState, useEffect, useCallback, useMemo } from 'react'
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import remarkWikiLink from 'remark-wiki-link'
 import rehypeHighlight from 'rehype-highlight'
 import rehypeRaw from 'rehype-raw'
-import { FileText, Folder, FolderOpen, Search, ArrowLeft, Loader2, File, ExternalLink, Copy, Check, Hash, Tag, BookOpen } from 'lucide-react'
-import { getVaultRoot, listVaultFiles, readVaultFile, searchVault, type VaultEntry } from '../lib/vault'
+import { FileText, Folder, FolderOpen, Search, ArrowLeft, Loader2, File, ExternalLink, Copy, Check, Hash, Tag, BookOpen, Plus, Trash2, Save } from 'lucide-react'
+import { getVaultRoot, listVaultFiles, readVaultFile, searchVault, writeVaultFile, deleteVaultFile, type VaultEntry } from '../lib/vault'
 import EmptyState from './EmptyState'
 import { t } from '../lib/i18n'
 
@@ -287,6 +287,73 @@ export default function VaultBrowser() {
   const [searchResults, setSearchResults] = useState<VaultEntry[]>([])
   const [isSearching, setIsSearching] = useState(false)
   const [showRaw, setShowRaw] = useState(false)
+  const [editing, setEditing] = useState(false)
+  const [editContent, setEditContent] = useState('')
+  const [showNewNote, setShowNewNote] = useState(false)
+  const [newNoteName, setNewNoteName] = useState('')
+  const [savingFile, setSavingFile] = useState(false)
+  const [deletingFile, setDeletingFile] = useState(false)
+
+  // Wikilink autocomplete
+  const [vaultIndex, setVaultIndex] = useState<VaultEntry[]>([])
+  const [wikiOpen, setWikiOpen] = useState(false)
+  const [wikiQuery, setWikiQuery] = useState('')
+  const [wikiCursorPos, setWikiCursorPos] = useState(0)
+  const [wikiSelectedIdx, setWikiSelectedIdx] = useState(0)
+  const wikiRef = useRef<HTMLDivElement>(null)
+
+  // Load vault index for wikilink autocomplete
+  useEffect(() => {
+    listVaultFiles(root).then(setVaultIndex).catch(() => {})
+  }, [root])
+
+  // Handle edit content change with wikilink detection
+  const handleEditChange = useCallback((value: string, cursorPos: number) => {
+    setEditContent(value)
+
+    // Detect [[ pattern before cursor
+    const before = value.slice(0, cursorPos)
+    const lastOpen = before.lastIndexOf('[[')
+    if (lastOpen !== -1) {
+      const afterOpen = before.slice(lastOpen + 2)
+      // Check there's no closing ]] between [[ and cursor
+      if (!afterOpen.includes(']]')) {
+        setWikiQuery(afterOpen)
+        setWikiCursorPos(lastOpen)
+        setWikiOpen(true)
+        setWikiSelectedIdx(0)
+        return
+      }
+    }
+    setWikiOpen(false)
+  }, [])
+
+  // Select wikilink suggestion
+  const selectWiki = useCallback((name: string) => {
+    const before = editContent.slice(0, wikiCursorPos)
+    const after = editContent.slice(wikiCursorPos)
+    // Find the end of the current [[ query
+    const queryEnd = after.indexOf(']]')
+    const rest = queryEnd !== -1 ? after.slice(queryEnd + 2) : after.slice(wikiQuery.length)
+    const noteName = name.replace(/\.md$/i, '')
+    setEditContent(`${before}[[${noteName}]]${rest}`)
+    setWikiOpen(false)
+  }, [editContent, wikiCursorPos, wikiQuery])
+
+  const wikiSuggestions = useMemo(() => {
+    if (!wikiQuery) return vaultIndex.filter(e => e.is_markdown).slice(0, 10)
+    const q = wikiQuery.toLowerCase()
+    return vaultIndex.filter(e => e.is_markdown && e.name.toLowerCase().includes(q)).slice(0, 10)
+  }, [vaultIndex, wikiQuery])
+
+  // Keyboard handler for wikilink navigation
+  const handleEditorKeyDown = useCallback((e: React.KeyboardEvent) => {
+    if (!wikiOpen) return
+    if (e.key === 'ArrowDown') { e.preventDefault(); setWikiSelectedIdx(i => Math.min(i + 1, wikiSuggestions.length - 1)) }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); setWikiSelectedIdx(i => Math.max(i - 1, 0)) }
+    else if (e.key === 'Enter' || e.key === 'Tab') { e.preventDefault(); if (wikiSuggestions[wikiSelectedIdx]) selectWiki(wikiSuggestions[wikiSelectedIdx].name) }
+    else if (e.key === 'Escape') { e.preventDefault(); setWikiOpen(false) }
+  }, [wikiOpen, wikiSuggestions, wikiSelectedIdx, selectWiki])
 
   // Initial load
   useEffect(() => {
@@ -336,6 +403,48 @@ export default function VaultBrowser() {
     setFileContent(content)
     setLoadingFile(false)
   }, [])
+
+  const handleEdit = useCallback(() => {
+    setEditContent(fileContent)
+    setEditing(true)
+  }, [fileContent])
+
+  const handleSave = useCallback(async () => {
+    if (!selectedFile) return
+    setSavingFile(true)
+    const result = await writeVaultFile(selectedFile, editContent)
+    if (result.ok) {
+      setFileContent(editContent)
+      setEditing(false)
+    }
+    setSavingFile(false)
+  }, [selectedFile, editContent])
+
+  const handleDelete = useCallback(async () => {
+    if (!selectedFile) return
+    if (!confirm(`Delete ${selectedFile.split('/').pop()}? This cannot be undone.`)) return
+    setDeletingFile(true)
+    const result = await deleteVaultFile(selectedFile)
+    if (result.ok) {
+      setSelectedFile(null)
+      setFileContent('')
+      setEditing(false)
+      navigateTo(currentPath)
+    }
+    setDeletingFile(false)
+  }, [selectedFile, currentPath])
+
+  const handleCreateNote = useCallback(async () => {
+    if (!newNoteName.trim()) return
+    const name = newNoteName.trim().endsWith('.md') ? newNoteName.trim() : `${newNoteName.trim()}.md`
+    const path = currentPath.endsWith('/') ? `${currentPath}${name}` : `${currentPath}/${name}`
+    const result = await writeVaultFile(path, `# ${newNoteName.trim()}\n\n`)
+    if (result.ok) {
+      setShowNewNote(false)
+      setNewNoteName('')
+      navigateTo(currentPath)
+    }
+  }, [newNoteName, currentPath])
 
   const handleSearch = useCallback(async (query: string) => {
     setSearchQuery(query)
@@ -414,7 +523,36 @@ export default function VaultBrowser() {
           <span className="text-[11px] text-[var(--text-muted)] truncate flex-1">
             {getRelativePath(currentPath) || 'Vault'}
           </span>
+          <button onClick={() => setShowNewNote(true)}
+            className="p-0.5 rounded hover:bg-[var(--bg-hover)] text-[var(--text-muted)] hover:text-[var(--accent)]"
+            title="New note">
+            <Plus className="w-3.5 h-3.5" />
+          </button>
         </div>
+
+        {/* New note dialog */}
+        {showNewNote && (
+          <div className="px-2 py-2 border-b border-[var(--border)] bg-[var(--bg-secondary)]">
+            <input
+              value={newNoteName}
+              onChange={(e) => setNewNoteName(e.target.value)}
+              placeholder="Note name..."
+              autoFocus
+              className="w-full bg-[var(--bg-primary)] border border-[var(--border)] rounded px-2 py-1 text-xs text-[var(--text-primary)] outline-none focus:border-[var(--accent)] mb-1.5"
+              onKeyDown={(e) => { if (e.key === 'Enter') handleCreateNote(); if (e.key === 'Escape') setShowNewNote(false) }}
+            />
+            <div className="flex gap-1.5">
+              <button onClick={handleCreateNote}
+                className="flex-1 px-2 py-1 rounded text-[10px] font-medium bg-[var(--accent)] text-white hover:opacity-90">
+                Create
+              </button>
+              <button onClick={() => setShowNewNote(false)}
+                className="px-2 py-1 rounded text-[10px] font-medium border border-[var(--border)] text-[var(--text-muted)] hover:text-[var(--text-primary)]">
+                Cancel
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* File list or search results */}
         <div className="flex-1 overflow-y-auto p-1">
@@ -500,6 +638,23 @@ export default function VaultBrowser() {
                 <span className="text-[10px] text-[var(--text-muted)] ml-auto">
                   {getRelativePath(selectedFile)}
                 </span>
+                {editing ? (
+                  <button onClick={handleSave} disabled={savingFile}
+                    className="flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-medium bg-[var(--accent)] text-white hover:opacity-90 disabled:opacity-50">
+                    <Save className="w-3 h-3" />
+                    {savingFile ? 'Saving...' : 'Save'}
+                  </button>
+                ) : (
+                  <button onClick={handleEdit}
+                    className="px-2 py-0.5 rounded text-[10px] font-medium border border-[var(--border)] text-[var(--text-muted)] hover:text-[var(--accent)] hover:border-[var(--accent)]/30">
+                    Edit
+                  </button>
+                )}
+                <button onClick={handleDelete} disabled={deletingFile}
+                  className="p-1 rounded hover:bg-[var(--bg-danger)]/10 text-[var(--text-muted)] hover:text-[var(--danger)]"
+                  title="Delete note">
+                  <Trash2 className="w-3 h-3" />
+                </button>
                 <button
                   onClick={() => {
                     const encoded = encodeURIComponent(selectedFile)
@@ -522,8 +677,51 @@ export default function VaultBrowser() {
                 </button>
               </div>
 
-              {/* Content: raw or rendered */}
-              {showRaw ? (
+              {/* Content: raw or rendered or edit */}
+              {editing ? (
+                <div className="relative">
+                  <textarea
+                    value={editContent}
+                    onChange={(e) => {
+                      const el = e.target
+                      handleEditChange(el.value, el.selectionStart)
+                    }}
+                    onKeyDown={handleEditorKeyDown}
+                    onClick={(e) => {
+                      const el = e.target as HTMLTextAreaElement
+                      handleEditChange(el.value, el.selectionStart)
+                    }}
+                    onScroll={() => {
+                      // Reposition dropdown on scroll
+                    }}
+                    className="w-full h-[calc(100vh-200px)] bg-[var(--bg-secondary)] border border-[var(--border)] rounded-lg p-4 text-sm font-mono text-[var(--text-primary)] outline-none resize-none focus:border-[var(--accent)]"
+                    spellCheck={false}
+                  />
+                  {/* Wikilink autocomplete dropdown */}
+                  {wikiOpen && wikiSuggestions.length > 0 && (
+                    <div ref={wikiRef}
+                      className="absolute left-4 bottom-4 z-50 min-w-[200px] max-h-[180px] overflow-y-auto rounded-xl border border-[var(--border)] bg-[var(--bg-primary)] shadow-xl"
+                      style={{ boxShadow: '0 8px 32px rgba(0,0,0,0.4)' }}>
+                      <div className="px-3 py-1.5 text-[10px] text-[var(--text-muted)] font-medium border-b border-[var(--border)] uppercase tracking-wider">
+                        Wikilink
+                      </div>
+                      {wikiSuggestions.map((s, i) => (
+                        <button key={s.path}
+                          onClick={() => selectWiki(s.name)}
+                          onMouseEnter={() => setWikiSelectedIdx(i)}
+                          className={`w-full flex items-center gap-2 px-3 py-1.5 text-xs text-left transition-colors ${
+                            i === wikiSelectedIdx
+                              ? 'bg-[var(--accent)]/10 text-[var(--accent)]'
+                              : 'text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
+                          }`}>
+                          <FileText className="w-3 h-3 shrink-0 text-[var(--text-muted)]" />
+                          <span className="truncate">{s.name.replace(/\.md$/i, '')}</span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              ) : showRaw ? (
                 <pre className="text-sm text-[var(--text-primary)] whitespace-pre-wrap font-mono leading-relaxed bg-[var(--bg-secondary)] rounded-lg p-4 border border-[var(--border)] overflow-x-auto">
                   {fileContent}
                 </pre>

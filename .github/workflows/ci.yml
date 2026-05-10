@@ -32,3 +32,9 @@ jobs:
         run: |
           python3 -m py_compile bridge.py
           python3 -m py_compile scripts/vault-bridge.py || true
+
+      - name: Install Playwright browsers
+        run: npx playwright install --with-deps chromium
+
+      - name: Run E2E smoke tests
+        run: npx playwright test

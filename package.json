@@ -5,11 +5,15 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "dev:bridge": "python3 scripts/vault-bridge.py",
+    "dev:bridge": "python3 bridge.py",
     "dev:all": "python3 bridge.py & vite",
+    "setup:config": "node scripts/setup-config.mjs",
+    "setup": "npm run setup:config && npm install && npm run build",
     "build": "tsc -b && vite build",
     "test": "vitest run",
     "test:watch": "vitest",
+    "test:e2e": "playwright test",
+    "test:e2e:install": "playwright install --with-deps chromium",
     "lint": "eslint .",
     "preview": "vite preview"
   },
@@ -35,6 +39,7 @@
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
+    "@playwright/test": "^1.59.1",
     "@tauri-apps/cli": "^2.11.1",
     "@testing-library/jest-dom": "^6.9.1",
     "@testing-library/react": "^16.3.2",

@@ -90,9 +90,9 @@ cd hermes-express
 # 2. Install dependencies
 npm install
 
-# 3. Configure environment
-cp .env.example .env
-# Edit .env with your settings (API key, vault path)
+# 3. Configure environment interactively
+npm run setup:config
+# This detects Hermes API key, gateway URL, vault path, DB paths, and writes .env
 
 # 4. Make sure Hermes Gateway is running
 hermes gateway run
@@ -109,7 +109,7 @@ If you have Hermes Agent running, just tell it:
 
 > "Install and set up Hermes Express from this repository"
 
-The AI agent will read `CLAUDE.md` and follow the setup steps automatically.
+The AI agent can use `docs/AI_SETUP_PROMPT.md`; `npm run setup:config` also generates `.hermes/express-setup-prompt.md` with detected local paths.
 
 ### How it works
 
@@ -123,18 +123,21 @@ The command `npm run dev` automatically starts both:
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `VITE_HERMES_API_KEY` | (empty) | Gateway API key from `~/hermes-data/.env` |
-| `VITE_OBSIDIAN_VAULT_PATH` | `~/Documents/Obsidian Vault` | Path to your Obsidian vault |
-| `HERMES_GATEWAY_BASE` | `http://127.0.0.1:8642` | Gateway URL for the bridge server |
+| `VITE_HERMES_API_KEY` / `API_SERVER_KEY` | auto-detected | Gateway API key from `~/hermes-data/.env` |
+| `HERMES_GATEWAY_BASE` | `http://127.0.0.1:8642` | Gateway URL for the bridge server and Vite proxy |
+| `HERMES_HOME` | `~/hermes-data` | Hermes data directory |
+| `HERMES_AGENT_ROOT` | `~/hermes-data/hermes-agent` | Hermes Agent checkout/root used by bridge helpers |
 | `HERMES_EXPRESS_DB` | `~/hermes-data/hermes-express.db` | SQLite database path |
-| `HERMES_VAULT_PATH` | (empty) | Override vault path for the bridge |
+| `HERMES_KANBAN_DB` | `~/hermes-data/kanban.db` | Native Hermes Kanban database path |
+| `VITE_OBSIDIAN_VAULT_PATH` / `HERMES_VAULT_PATH` | auto-detected | Vault path used by UI and bridge safety checks |
+| `HERMES_EXPRESS_INCLUDE_PATHS` | (empty) | Optional comma-separated project/docs paths for agent setup context |
 
 ### Settings Panel
 
 Open Settings (Ctrl+8) to configure:
 - **Theme** — Dark, Light, or SciFi mode
-- **Connection** — API endpoint and key
-- **Vault Path** — Obsidian vault location
+- **Connection** — API endpoint and key, saved to `.env` when you click Save
+- **Paths** — vault path and optional project/context paths for local agent setup
 - **Default Model** — Model for new chat sessions
 - **Chat Width** — Normal (900px), Wide (1200px), or Full
 

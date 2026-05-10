@@ -176,16 +176,17 @@ export default function HomePage({ onNavigate, onCreateTask }: HomePageProps) {
   }, [onNavigate])
 
   // When user sends a message from HomePage ChatInput, navigate to chat view
-  // so they can see the conversation
-  const prevMsgCount = useRef(0)
+  // so they can see the conversation. Use null to distinguish "initial mount"
+  // (no tracking) from "tracking messages — detect growth".
+  const prevMsgCount = useRef<number | null>(null)
   useEffect(() => {
     const sid = activeSessionId
     if (!sid) {
-      prevMsgCount.current = 0
+      prevMsgCount.current = null
       return
     }
     const msgs = messagesBySession[sid] || []
-    if (msgs.length > prevMsgCount.current && prevMsgCount.current > 0) {
+    if (prevMsgCount.current !== null && msgs.length > prevMsgCount.current) {
       // New message appeared — user must have sent from ChatInput, go to chat view
       onNavigate('chat')
     }

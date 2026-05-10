@@ -5,6 +5,7 @@ import ModelSelector from './ModelSelector'
 import { AudioCapture, SpeechToText, isSpeechSupported, transcribeWithBridge, transcribeWithWhisper } from '../lib/audio'
 import { blobToBase64 } from '../lib/audio-persist'
 import { t } from '../lib/i18n'
+import { useSettingsStore } from '../stores/settingsStore'
 
 interface PendingFile {
   name: string
@@ -14,6 +15,7 @@ interface PendingFile {
 
 export default function ChatInput() {
   const activeSessionId = useChatStore(s => s.activeSessionId)
+  const { settings } = useSettingsStore()
   const streamingBySession = useChatStore(s => s.streamingBySession)
   const send = useChatStore(s => s.send)
   const stopStreaming = useChatStore(s => s.stopStreaming)
@@ -136,7 +138,7 @@ export default function ChatInput() {
 
     if (isSpeechSupported()) {
       sttRef.current = new SpeechToText(handleSpeechResult, handleSpeechError)
-      sttRef.current.start()
+      sttRef.current.start(settings.voiceLang)
     }
 
     durationIntervalRef.current = setInterval(() => {
@@ -446,7 +448,11 @@ export default function ChatInput() {
 
       <p className="text-[10px] text-[var(--text-muted)] mt-1.5 px-1">
         {isRecording
-          ? 'Recording... tap the red mic button to stop and send'
+          ? '🎤 Recording... tap the red mic button to stop and send'
+          : isTranscribing
+          ? '⏳ Transcribing audio...'
+          : recordingError
+          ? `⚠️ ${recordingError}`
           : 'Hermes may make mistakes. Verify important information.'}
       </p>
     </div>

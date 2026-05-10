@@ -17,9 +17,9 @@
 
 3. Configure environment:
    ```bash
-   cp .env.example .env
-   # Edit .env with your Hermes API key from ~/hermes-data/.env
-   # Set VITE_OBSIDIAN_VAULT_PATH to your vault path
+   npm run setup:config
+   # Interactive: asks for gateway, Hermes data/root, vault, and extra project paths.
+   # Non-interactive: npm run setup:config -- --yes
    ```
 
 4. Start everything:
@@ -50,6 +50,7 @@ hermes-desktop/
 
 | Command | What it does |
 |---------|-------------|
+| `npm run setup:config` | Detect/write local .env, ask for machine-specific paths |
 | `npm run dev` | Start bridge + Vite dev server |
 | `npm run build` | TypeScript check + Vite production build |
 | `npm test` | Run Vitest tests |
