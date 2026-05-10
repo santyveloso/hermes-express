@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="public/assets/hero.jpeg" alt="Hermes Express" width="100%" />
+  <img src="public/screenshots/screenshot-hero.png" alt="Hermes Express" width="100%" />
 </p>
 
 <p align="center">
@@ -19,33 +19,60 @@
   <a href="https://vite.dev"><img src="https://img.shields.io/badge/Vite-6-4338CA?style=flat&logo=vite" alt="Vite" /></a>
 </p>
 
-Built with React + TypeScript + Vite, backed by a Python bridge server, and optionally packaged as a Tauri desktop app.
+Built with React + TypeScript + Vite, backed by a Python bridge server.
 
 ## Features
 
 <table>
   <tr>
     <td width="50%" align="center">
-      <img src="public/assets/hero.jpeg" alt="Hermes Express Dashboard" width="100%" />
+      <img src="public/screenshots/screenshot-dashboard.png" alt="Dashboard" width="100%" />
       <br /><sub>Dashboard with live metrics and quick actions</sub>
     </td>
     <td width="50%" align="center">
-      <img src="public/assets/hero.jpeg" alt="Task Board" width="100%" />
+      <img src="public/screenshots/screenshot-tasks.png" alt="Task Board" width="100%" />
       <br /><sub>Kanban task board with drag-and-drop</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="public/screenshots/screenshot-chat.png" alt="Chat Interface" width="100%" />
+      <br /><sub>Full chat interface with streaming responses</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="public/screenshots/screenshot-agents.png" alt="Agent Pool" width="100%" />
+      <br /><sub>Multi-agent pool management</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="public/screenshots/screenshot-swarm.png" alt="Swarm Debates" width="100%" />
+      <br /><sub>Multi-agent debate with configurable profiles</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="public/screenshots/screenshot-cron.png" alt="Cron Jobs" width="100%" />
+      <br /><sub>Schedule and manage recurring tasks</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="public/screenshots/screenshot-vault.png" alt="Vault Browser" width="100%" />
+      <br /><sub>Browse, search, and edit Obsidian vault notes</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="public/screenshots/screenshot-settings.png" alt="Settings" width="100%" />
+      <br /><sub>Theme, connection, and path configuration</sub>
     </td>
   </tr>
 </table>
 
-> **Note:** Replace these screenshots with actual app screenshots before publishing. The hero image is used as placeholder above.
-
 - **Chat** — Full chat interface with streaming, tool call display, and per-session model selection
 - **Task Board** — Kanban board backed by Hermes native tasks (drag & drop, create, edit, delete)
 - **Cron Jobs** — Schedule and manage recurring Hermes tasks from the UI
-- **Obsidian Vault** — Browse and search notes directly from Hermes Express
+- **Obsidian Vault** — Browse, search, and edit notes directly from Hermes Express
 - **Swarm Debates** — Run multi-agent debates with configurable profiles and rounds
 - **Dashboard** — Live system overview with metrics, models, agents, and event log
 - **Model Catalog** — 20+ models from OpenAI Codex and OpenCode Go providers
-- **Desktop App** — Optional Tauri build for a native window experience
 
 ## Prerequisites
 
@@ -57,7 +84,6 @@ Built with React + TypeScript + Vite, backed by a Python bridge server, and opti
 ### Optional
 
 - An Obsidian vault for vault browsing features
-- Tauri CLI (`cargo install tauri-cli`) for desktop builds
 - OpenAI Codex or OpenCode Go subscription for additional models
 
 ## Quick Start
@@ -145,7 +171,7 @@ Open Settings (Ctrl+8) to configure:
 
 ```
 ┌─────────────────────────────────────────────────┐
-│                   Browser / Tauri                │
+│                   Browser                    │
 │  ┌─────────┐ ┌──────────┐ ┌──────┐ ┌─────────┐ │
 │  │  Chat   │ │Dashboard │ │Tasks │ │  Vault  │ │
 │  │   UI    │ │   UI     │ │ UI   │ │   UI    │ │
@@ -180,22 +206,6 @@ Open Settings (Ctrl+8) to configure:
     └───────────┘  │   events)   │
                    └─────────────┘
 ```
-
-## Desktop Build (Tauri)
-
-```bash
-# Install Tauri dependencies (Ubuntu/Debian)
-sudo apt-get install libwebkit2gtk-4.1-dev build-essential curl wget file libssl-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev
-
-# Build the desktop app
-npm run tauri build
-```
-
-The desktop app provides:
-- Native window with system tray
-- Menu bar with keyboard shortcuts
-- Direct localhost connections (no proxy needed)
-- Window state persistence
 
 ## Keyboard Shortcuts
 
@@ -239,7 +249,6 @@ npm run dev
 | Diagrams | Mermaid, Cytoscape |
 | Drag & Drop | dnd-kit |
 | Animations | Motion |
-| Desktop | Tauri v2 |
 | Backend | Python 3, SQLite |
 | Gateway | Hermes Agent |
 
