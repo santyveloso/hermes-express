@@ -2090,6 +2090,21 @@ class Handler(BaseHTTPRequestHandler):
             except Exception as e:
                 return self._json({"error": str(e)}, 500)
 
+        # ── File open (OS default editor) ───────────────────────
+        if path == "/v1/file/open":
+            file_path = body.get("path", "").strip()
+            if not file_path:
+                return self._json({"error": "path required"}, 400)
+            file_path = os.path.expanduser(file_path)
+            if not os.path.exists(file_path):
+                return self._json({"error": f"file not found: {file_path}"}, 404)
+            try:
+                opener = "wslview" if sys.platform == "linux" and "microsoft" in os.uname().release.lower() else "xdg-open"
+                subprocess.Popen([opener, file_path], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                return self._json({"ok": True, "path": file_path})
+            except Exception as e:
+                return self._json({"error": str(e)}, 500)
+
         self._error("Not found", 404)
 
     def do_DELETE(self):

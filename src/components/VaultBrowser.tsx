@@ -274,7 +274,7 @@ function preprocessCallouts(content: string): string {
 /* ───────────────────────────────────────────────
    Main Vault Browser
    ─────────────────────────────────────────────── */
-export default function VaultBrowser() {
+export default function VaultBrowser({ initialFilePath, onFileOpened }: { initialFilePath?: string | null; onFileOpened?: () => void }) {
   const [root, setRoot] = useState<string>('')
   const [entries, setEntries] = useState<VaultEntry[]>([])
   const [selectedFile, setSelectedFile] = useState<string | null>(null)
@@ -403,6 +403,14 @@ export default function VaultBrowser() {
     setFileContent(content)
     setLoadingFile(false)
   }, [])
+
+  // Open file from cross-component navigation (after openFile is declared)
+  useEffect(() => {
+    if (initialFilePath && root) {
+      openFile(initialFilePath)
+      onFileOpened?.()
+    }
+  }, [initialFilePath, root, openFile, onFileOpened])
 
   const handleEdit = useCallback(() => {
     setEditContent(fileContent)

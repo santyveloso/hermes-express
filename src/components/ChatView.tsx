@@ -295,6 +295,7 @@ export default function ChatView({ micTrigger, onNavigate }: { micTrigger?: numb
                 audioData={msg.audioData}
                 thought={isPlaceholder ? (streamingThought || msg.thought) : msg.thought}
                 toolCallCount={msg.toolCallCount}
+                footnoteItems={msg.footnoteItems}
                 isStreaming={isPlaceholder || undefined}
                 created_at={msg.created_at}
                 onDelete={activeSessionId && msg.id ? () => deleteMessage(activeSessionId, msg.id!) : undefined}

@@ -14,6 +14,8 @@ export interface RunEvent {
   tool?: string
   preview?: string
   duration?: number
+  text?: string
+  content?: string
 }
 
 export interface RunStatus {

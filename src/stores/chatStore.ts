@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import { type Message, type Session, type SessionFolder, type ThinkingStep, type StreamingState, emptyStreamingState } from '../types'
+import { type Message, type Session, type SessionFolder, type ThinkingStep, type StreamingState, type FootnoteItem, emptyStreamingState } from '../types'
 import { startRun, streamRunEvents, getRunStatus, stopRun, type RunEvent } from '../lib/api'
 import { loadAppSessions, createOrUpdateAppSession, deleteAppSession, loadAppMessages, saveAppMessages, sendAppChat, getAppRun, stopAppRun, getAppRunEvents } from '../lib/appApi'
 import { reviveAudioUrls, cleanupAudioUrls } from '../lib/audio-persist'
@@ -177,19 +177,102 @@ export const useChatStore = create<ChatStore>((set, get) => {
       return
     }
 
-    if (event.event === 'reasoning.available' && event.preview) {
+    if (event.event === 'reasoning.available' && (event.text || event.content)) {
       set((s) => {
         const existing = s.streamingBySession[sessionId]
         if (!existing) return s
+        const reasoningText = event.text || event.content || ''
         return {
           streamingBySession: {
             ...s.streamingBySession,
-            [sessionId]: { ...existing, thoughtContent: (existing.thoughtContent || '') + event.preview },
+            [sessionId]: { ...existing, thoughtContent: (existing.thoughtContent || '') + reasoningText },
           },
         }
       })
     }
   }
+
+  // ──── Footnote helpers ────
+
+  const TOOL_EMOJI: Record<string, { emoji: string; label: string }> = {
+    web_search: { emoji: '🔍', label: 'Web search' },
+    read_file: { emoji: '📄', label: 'Vault read' },
+    skill_view: { emoji: '🔧', label: 'Skill' },
+    session_search: { emoji: '🕵️', label: 'Memory search' },
+    fact_store: { emoji: '🗄️', label: 'Fact store' },
+    memory: { emoji: '🧠', label: 'Memory' },
+    write_file: { emoji: '✏️', label: 'Wrote' },
+    skill_manage: { emoji: '🛠️', label: 'Skill' },
+    cronjob: { emoji: '⏰', label: 'Cron' },
+    search_files: { emoji: '🔍', label: 'File search' },
+  }
+
+  function extractVaultPath(preview: string): string | undefined {
+    const m = preview.match(/path=['"]([^'"]+)['"]/)
+    return m ? m[1] : undefined
+  }
+
+  function isActionToolCall(step: ThinkingStep): boolean {
+    if (step.type !== 'tool_result') return false
+    const t = step.tool || ''
+    const l = step.label || ''
+    if (t === 'memory') return /(add|replace|remove)/i.test(l)
+    if (t === 'write_file') return true
+    if (t === 'skill_manage') return /(create|delete)/i.test(l)
+    if (t === 'cronjob') return /(create|remove)/i.test(l)
+    if (t === 'fact_store') return /(add|update|remove)/i.test(l)
+    return false
+  }
+
+  function isSourceToolCall(step: ThinkingStep): boolean {
+    if (step.type !== 'tool_result') return false
+    const t = step.tool || ''
+    if (t === 'web_search' || t === 'read_file' || t === 'skill_view' ||
+        t === 'session_search' || t === 'search_files') return true
+    if (t === 'fact_store') return /search/i.test(step.label || '')
+    if (t === 'memory') return /read/i.test(step.label || '')
+    return false
+  }
+
+  function buildFootnoteItems(steps: ThinkingStep[]): FootnoteItem[] {
+    const items: FootnoteItem[] = []
+
+    // Sources — aggregate by tool type
+    const sourceMap = new Map<string, number>()
+    for (const step of steps) {
+      if (isSourceToolCall(step)) {
+        const tool = step.tool || ''
+        sourceMap.set(tool, (sourceMap.get(tool) || 0) + 1)
+      }
+    }
+    for (const [tool, count] of sourceMap) {
+      const meta = TOOL_EMOJI[tool] || { emoji: '🔧', label: tool }
+      const label = count > 1 ? `${meta.label} — ${count} files` : meta.label
+      items.push({ type: 'source', tool, emoji: meta.emoji, label, count: count > 1 ? count : undefined })
+    }
+
+    // Actions — individual, only vault paths for write_file
+    for (const step of steps) {
+      if (!isActionToolCall(step)) continue
+      const tool = step.tool || ''
+      const meta = TOOL_EMOJI[tool] || { emoji: '🔧', label: tool }
+      const preview = step.label || tool
+
+      if (tool === 'write_file') {
+        const path = extractVaultPath(preview)
+        const shortLabel = path
+          ? `Wrote ${path.split('/').pop() || path}`
+          : meta.label
+        items.push({ type: 'action', tool, emoji: meta.emoji, label: shortLabel, path })
+      } else {
+        items.push({ type: 'action', tool, emoji: meta.emoji, label: preview })
+      }
+    }
+
+    return items
+  }
+
+  // ──── Streaming helpers ────
 
   const finishRun = (sessionId: string, assistantId: string, content: string, error?: string) => {
     try { localStorage.removeItem(PENDING_MSG_KEY) } catch {}
@@ -199,9 +282,10 @@ export const useChatStore = create<ChatStore>((set, get) => {
       const finalContent = error ? `Error: ${error}` : (content || ss?.streamingContent || '...')
       const thoughtContent = ss?.thoughtContent || undefined
       const toolCallCount = ss?.thinkingSteps?.filter(step => step.type === 'tool_result').length || undefined
+      const footnoteItems = ss?.thinkingSteps ? buildFootnoteItems(ss.thinkingSteps) : undefined
       const updatedMessages = msgs.map((m) =>
         m.id === assistantId && m.role === 'assistant'
-          ? { ...m, content: finalContent, thought: thoughtContent, toolCallCount }
+          ? { ...m, content: finalContent, thought: thoughtContent, toolCallCount, footnoteItems }
           : m
       )
       const newMessages = { ...s.messagesBySession, [sessionId]: updatedMessages }

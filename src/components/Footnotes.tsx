@@ -1,19 +1,31 @@
 import { useState } from 'react'
-import { ChevronDown, ChevronRight, FileText } from 'lucide-react'
+import { ChevronDown, ChevronRight, FileText, ExternalLink } from 'lucide-react'
+import type { FootnoteItem } from '../types'
 
-interface Footnote {
+interface ParsedFootnote {
   index: number
   text: string
   url?: string
 }
 
-export default function Footnotes({ content }: { content: string }) {
+export default function Footnotes({ content, footnoteItems }: {
+  content: string
+  footnoteItems?: FootnoteItem[]
+}) {
   const [expanded, setExpanded] = useState(false)
 
-  // Parse footnotes from the end of content
-  // Supports: [^1]: text, [1]: text, (1) text, or numbered list at end
-  const footnotes = parseFootnotes(content)
-  if (footnotes.length === 0) return null
+  const markdownFootnotes = parseFootnotes(content)
+  const sources = (footnoteItems || []).filter(item => item.type === 'source')
+  const actions = (footnoteItems || []).filter(item => item.type === 'action')
+  const totalCount = sources.length + actions.length + markdownFootnotes.length
+
+  if (totalCount === 0) return null
+
+  const handleVaultClick = (path: string) => {
+    window.dispatchEvent(new CustomEvent('hermes-navigate', {
+      detail: { view: 'vault', filePath: path }
+    }))
+  }
 
   return (
     <div className="mt-3 pt-2 border-t border-[var(--border)]/50">
@@ -23,42 +35,100 @@ export default function Footnotes({ content }: { content: string }) {
       >
         {expanded ? <ChevronDown className="w-3 h-3" /> : <ChevronRight className="w-3 h-3" />}
         <FileText className="w-3 h-3" />
-        <span>{footnotes.length} footnote{footnotes.length > 1 ? 's' : ''}</span>
+        <span>{totalCount} footnote{totalCount > 1 ? 's' : ''}</span>
       </button>
+
       {expanded && (
-        <div className="mt-1.5 space-y-1">
-          {footnotes.map((fn) => (
-            <div key={fn.index} className="flex items-start gap-2 text-xs text-[var(--text-secondary)]">
-              <span className="shrink-0 w-4 h-4 rounded-full bg-[var(--bg-secondary)] flex items-center justify-center text-[10px] font-medium text-[var(--text-muted)]">
-                {fn.index}
-              </span>
-              <span>
-                {fn.url ? (
-                  <a href={fn.url} target="_blank" rel="noopener noreferrer"
-                    className="text-[var(--accent)] hover:underline">
-                    {fn.text}
-                  </a>
-                ) : (
-                  fn.text
-                )}
-              </span>
+        <div className="mt-1.5 space-y-2">
+          {/* Sources section */}
+          {sources.length > 0 && (
+            <div>
+              <div className="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]/60 mb-1">
+                Sources
+              </div>
+              <div className="space-y-1">
+                {sources.map((item, i) => (
+                  <div key={`src-${i}`} className="flex items-center gap-1.5 text-[11px] text-[var(--text-secondary)]">
+                    <span className="shrink-0">{item.emoji}</span>
+                    <span>{item.label}</span>
+                    {item.count && item.count > 1 && (
+                      <span className="text-[var(--text-muted)]/60">({item.count})</span>
+                    )}
+                  </div>
+                ))}
+              </div>
             </div>
-          ))}
+          )}
+
+          {/* Actions section */}
+          {actions.length > 0 && (
+            <div>
+              <div className="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]/60 mb-1">
+                Actions
+              </div>
+              <div className="space-y-1">
+                {actions.map((item, i) => (
+                  <div key={`act-${i}`} className="flex items-center gap-1.5 text-[11px] text-[var(--text-secondary)]">
+                    <span className="shrink-0">{item.emoji}</span>
+                    {item.path ? (
+                      <button
+                        onClick={() => handleVaultClick(item.path!)}
+                        className="text-[var(--accent)] hover:underline cursor-pointer inline-flex items-center gap-0.5"
+                      >
+                        <span>{item.label}</span>
+                        <ExternalLink className="w-2.5 h-2.5" />
+                      </button>
+                    ) : (
+                      <span>{item.label}</span>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Markdown footnotes */}
+          {markdownFootnotes.length > 0 && (
+            <div>
+              {sources.length > 0 || actions.length > 0 ? (
+                <div className="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]/60 mb-1">
+                  Footnotes
+                </div>
+              ) : null}
+              <div className="space-y-1">
+                {markdownFootnotes.map((fn) => (
+                  <div key={fn.index} id={`fn-${fn.index}`} className="flex items-start gap-2 text-xs text-[var(--text-secondary)]">
+                    <span className="shrink-0 w-4 h-4 rounded-full bg-[var(--bg-secondary)] flex items-center justify-center text-[10px] font-medium text-[var(--text-muted)]">
+                      {fn.index}
+                    </span>
+                    <span>
+                      {fn.url ? (
+                        <a href={fn.url} target="_blank" rel="noopener noreferrer"
+                          className="text-[var(--accent)] hover:underline">
+                          {fn.text}
+                        </a>
+                      ) : (
+                        fn.text
+                      )}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
       )}
     </div>
   )
 }
 
-function parseFootnotes(content: string): Footnote[] {
+function parseFootnotes(content: string): ParsedFootnote[] {
   const lines = content.split('\n')
-  const footnotes: Footnote[] = []
+  const footnotes: ParsedFootnote[] = []
 
-  // Match footnotes at the end of content: [^1]: text  or  [1]: text  or  (1) text
   const fnRegex = /^\[?\^?(\d+)\]?:\s+(.+)$/
   const urlRegex = /\[(.+?)\]\((.+?)\)/
 
-  // Process from bottom, stop when we hit non-footnote lines
   let inFootnotes = false
   for (let i = lines.length - 1; i >= 0; i--) {
     const line = lines[i].trim()

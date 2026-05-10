@@ -55,17 +55,23 @@ export default function App() {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
   const [sidebarWidth, setSidebarWidth] = useState(256)
   const [micTrigger, setMicTrigger] = useState(0)
+  const [vaultFilePath, setVaultFilePath] = useState<string | null>(null)
 
   // Persist active view across reloads
   useEffect(() => {
     try { localStorage.setItem('hermes-active-view', activeView) } catch {}
   }, [activeView])
 
-  // Listen for dashboard click-through navigation events
+  // Listen for cross-component navigation events
   useEffect(() => {
     const handler = (e: Event) => {
       const detail = (e as CustomEvent).detail
       if (detail?.view) setActiveView(detail.view)
+      if (detail?.filePath && detail.view === 'vault') {
+        setVaultFilePath(detail.filePath)
+      } else if (detail?.view && detail.view !== 'vault') {
+        setVaultFilePath(null)
+      }
     }
     window.addEventListener('hermes-navigate', handler)
     return () => window.removeEventListener('hermes-navigate', handler)
@@ -207,7 +213,7 @@ export default function App() {
           }`}>
             <ChatView micTrigger={micTrigger} onNavigate={setActiveView} />
           </div>
-          {activeView === 'vault' && <ErrorBoundary label="Vault browser error"><VaultBrowser /></ErrorBoundary>}
+          {activeView === 'vault' && <ErrorBoundary label="Vault browser error"><VaultBrowser initialFilePath={vaultFilePath} onFileOpened={() => setVaultFilePath(null)} /></ErrorBoundary>}
           {activeView === 'dashboard' && <ErrorBoundary label="Dashboard error"><Dashboard /></ErrorBoundary>}
           {activeView === 'tasks' && <ErrorBoundary label="Task board error"><TaskBoard onNavigate={setActiveView} /></ErrorBoundary>}
           {activeView === 'agents' && <ErrorBoundary label="Agent pool error"><AgentPool /></ErrorBoundary>}

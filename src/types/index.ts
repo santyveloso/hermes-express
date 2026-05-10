@@ -1,3 +1,12 @@
+export interface FootnoteItem {
+  type: 'source' | 'action'
+  tool: string       // e.g. 'memory', 'write_file'
+  emoji: string      // e.g. '🧠', '✏️'
+  label: string      // e.g. 'memory — Saved fact...'
+  path?: string      // for write_file, clickable
+  count?: number     // for grouped tool calls
+}
+
 export interface Message {
   role: 'user' | 'assistant' | 'system'
   content: string
@@ -7,6 +16,7 @@ export interface Message {
   thought?: string  // collapsible thinking/reasoning content (extracted from model response)
   toolCallCount?: number  // how many tool calls were made during this assistant response
   created_at?: string  // ISO timestamp for relative display
+  footnoteItems?: FootnoteItem[]  // system footnotes: sources + actions from tool calls
 }
 
 export interface Session {

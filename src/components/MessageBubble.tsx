@@ -1,10 +1,12 @@
 import { useEffect, useState, useRef } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import { Copy, Check, BotMessageSquare, Clock, Trash2, RefreshCw } from 'lucide-react'
+import rehypeRaw from 'rehype-raw'
+import { Copy, Check, BotMessageSquare, Clock, Trash2, RefreshCw, ExternalLink } from 'lucide-react'
 import { getAudioUrl } from '../lib/audio-persist'
 import Footnotes from './Footnotes'
 import CollapsibleThought from './CollapsibleThought'
+import type { FootnoteItem } from '../types'
 
 // Relative timestamp helper
 function relativeTime(iso?: string): string {
@@ -70,7 +72,36 @@ function CodeBlock({ language, code }: { language: string; code: string }) {
 }
 
 function InlineCode({ children }: { children: React.ReactNode }) {
+  const code = String(children).trim()
+  
+  // Detect vault file paths — clickable to open in VaultBrowser
+  const isVaultPath = /[/\\]/.test(code) && /\.(md|tsx?|jsx?|py|json|ya?ml|css|html|pdf|png|svg|env|toml)$/i.test(code)
+  
+  if (isVaultPath) {
+    const handleClick = (e: React.MouseEvent) => {
+      e.preventDefault()
+      window.dispatchEvent(new CustomEvent('hermes-navigate', {
+        detail: { view: 'vault', filePath: code }
+      }))
+    }
+    return (
+      <code
+        onClick={handleClick}
+        className="px-1.5 py-0.5 rounded-md bg-[var(--bg-tertiary)] text-[var(--accent)] text-sm font-mono cursor-pointer hover:underline inline-flex items-center gap-0.5"
+        title={`Open ${code} in Vault Browser`}
+      >
+        <span>📄</span> {children}
+        <ExternalLink className="w-2.5 h-2.5 ml-0.5 opacity-50" />
+      </code>
+    )
+  }
+  
   return <code className="px-1.5 py-0.5 rounded-md bg-[var(--bg-tertiary)] text-[var(--accent)] text-sm font-mono">{children}</code>
+}
+
+// Pre-process footnotes: convert [^N] to superscript anchor links
+function preprocessFootnotes(content: string): string {
+  return content.replace(/\[\^(\d+)\]/g, '<sup><a href="#fn-$1" class="footnote-ref">$1</a></sup>')
 }
 
 function CopyButton({ text }: { text: string }) {
@@ -102,7 +133,7 @@ function CopyButton({ text }: { text: string }) {
   )
 }
 
-export default function MessageBubble({ role, content, isStreaming, audioUrl, audioData, thought, toolCallCount, created_at, onDelete, onRegenerate }: {
+export default function MessageBubble({ role, content, isStreaming, audioUrl, audioData, thought, toolCallCount, created_at, footnoteItems, onDelete, onRegenerate }: {
   role: 'user' | 'assistant' | 'system'
   content: string
   isStreaming?: boolean
@@ -111,6 +142,7 @@ export default function MessageBubble({ role, content, isStreaming, audioUrl, au
   thought?: string
   toolCallCount?: number
   created_at?: string
+  footnoteItems?: FootnoteItem[]
   onDelete?: () => void
   onRegenerate?: () => void
 }) {
@@ -176,7 +208,7 @@ export default function MessageBubble({ role, content, isStreaming, audioUrl, au
         {/* Text content */}
         {(!audioUrl || role !== 'user') && (role === 'assistant' ? (
           <div className="prose prose-invert prose-sm max-w-none leading-relaxed">
-            <ReactMarkdown remarkPlugins={[remarkGfm]} components={{
+            <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeRaw]} components={{
               code({ className, children }) {
                 const match = /language-(\w+)/.exec(className || '')
                 const code = String(children).replace(/\n$/, '')
@@ -197,10 +229,10 @@ export default function MessageBubble({ role, content, isStreaming, audioUrl, au
               a({ href, children }) { return <a href={href} target="_blank" rel="noopener noreferrer" className="text-[var(--accent)] hover:underline">{children}</a> },
               hr() { return <hr className="border-[var(--border)] my-3" /> },
             }}>
-              {content}
+              {preprocessFootnotes(content)}
             </ReactMarkdown>
             {isStreaming && <span className="inline-block w-2 h-4 bg-[var(--accent)] animate-pulse ml-0.5 rounded-sm" />}
-            {!isStreaming && <Footnotes content={content} />}
+            {!isStreaming && <Footnotes content={content} footnoteItems={footnoteItems} />}
           </div>
         ) : (
           <div className="whitespace-pre-wrap text-sm leading-relaxed text-[var(--text-primary)]">{content}</div>
