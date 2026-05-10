@@ -1,8 +1,4 @@
 <p align="center">
-  <img src="public/screenshots/screenshot-hero.png" alt="Hermes Express" width="100%" />
-</p>
-
-<p align="center">
   <img src="public/assets/logo.jpeg" width="120" alt="Hermes Express Logo" />
 </p>
 
@@ -22,49 +18,6 @@
 Built with React + TypeScript + Vite, backed by a Python bridge server.
 
 ## Features
-
-<table>
-  <tr>
-    <td width="50%" align="center">
-      <img src="public/screenshots/screenshot-dashboard.png" alt="Dashboard" width="100%" />
-      <br /><sub>Dashboard with live metrics and quick actions</sub>
-    </td>
-    <td width="50%" align="center">
-      <img src="public/screenshots/screenshot-tasks.png" alt="Task Board" width="100%" />
-      <br /><sub>Kanban task board with drag-and-drop</sub>
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" align="center">
-      <img src="public/screenshots/screenshot-chat.png" alt="Chat Interface" width="100%" />
-      <br /><sub>Full chat interface with streaming responses</sub>
-    </td>
-    <td width="50%" align="center">
-      <img src="public/screenshots/screenshot-agents.png" alt="Agent Pool" width="100%" />
-      <br /><sub>Multi-agent pool management</sub>
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" align="center">
-      <img src="public/screenshots/screenshot-swarm.png" alt="Swarm Debates" width="100%" />
-      <br /><sub>Multi-agent debate with configurable profiles</sub>
-    </td>
-    <td width="50%" align="center">
-      <img src="public/screenshots/screenshot-cron.png" alt="Cron Jobs" width="100%" />
-      <br /><sub>Schedule and manage recurring tasks</sub>
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" align="center">
-      <img src="public/screenshots/screenshot-vault.png" alt="Vault Browser" width="100%" />
-      <br /><sub>Browse, search, and edit Obsidian vault notes</sub>
-    </td>
-    <td width="50%" align="center">
-      <img src="public/screenshots/screenshot-settings.png" alt="Settings" width="100%" />
-      <br /><sub>Theme, connection, and path configuration</sub>
-    </td>
-  </tr>
-</table>
 
 - **Chat** — Full chat interface with streaming, tool call display, and per-session model selection
 - **Task Board** — Kanban board backed by Hermes native tasks (drag & drop, create, edit, delete)
