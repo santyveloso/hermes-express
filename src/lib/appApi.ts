@@ -65,7 +65,7 @@ export interface AppRun {
   updated_at: string
 }
 
-export async function sendAppChat(payload: { session_id: string; content: string; model?: string; audioData?: string }): Promise<AppRun> {
+export async function sendAppChat(payload: { session_id: string; content: string; model?: string; audioData?: string; images?: string[] }): Promise<AppRun> {
   const res = await bridgeFetch('/v1/app/chat/send', {
     method: 'POST',
     body: JSON.stringify(payload),

@@ -293,6 +293,7 @@ export default function ChatView({ micTrigger, onNavigate }: { micTrigger?: numb
                 content={isPlaceholder ? streamingContent : msg.content}
                 audioUrl={msg.audioUrl}
                 audioData={msg.audioData}
+                images={msg.images}
                 thought={isPlaceholder ? (streamingThought || msg.thought) : msg.thought}
                 toolCallCount={msg.toolCallCount}
                 footnoteItems={msg.footnoteItems}

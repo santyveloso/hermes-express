@@ -86,7 +86,7 @@ interface ChatStore {
   // Per-session streaming state
   streamingBySession: Record<string, StreamingState>
 
-  send: (content: string, extra?: { audioUrl?: string; audioData?: string }) => Promise<void>
+  send: (content: string, extra?: { audioUrl?: string; audioData?: string; images?: string[] }) => Promise<void>
   stopStreaming: (sessionId?: string) => void
   clearActiveSession: () => void
   deleteMessage: (sessionId: string, messageId: string) => void
@@ -610,7 +610,7 @@ export const useChatStore = create<ChatStore>((set, get) => {
     }))
 
     try {
-      const run = await sendAppChat({ session_id: sessionId, content, model, audioData: extra?.audioData })
+      const run = await sendAppChat({ session_id: sessionId, content, model, audioData: extra?.audioData, images: extra?.images })
       try {
         localStorage.setItem(PENDING_MSG_KEY, JSON.stringify({
           sessionId,
@@ -618,6 +618,7 @@ export const useChatStore = create<ChatStore>((set, get) => {
           appRunId: run.id,
           content,
           audioData: extra?.audioData,
+          images: extra?.images,
           time: Date.now(),
         }))
       } catch {}
@@ -715,7 +716,7 @@ export const useChatStore = create<ChatStore>((set, get) => {
       const previousMessages = get().messagesBySession[sessionId] || []
       const updated: Message[] = [
         ...previousMessages,
-        { role: 'user', content, id: `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`, audioUrl: extra?.audioUrl, audioData: extra?.audioData, created_at: new Date().toISOString() },
+        { role: 'user', content, id: `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`, audioUrl: extra?.audioUrl, audioData: extra?.audioData, images: extra?.images, created_at: new Date().toISOString() },
         { role: 'assistant', content: `Error: ${err?.message || String(err)}`, id: assistantId, created_at: new Date().toISOString() },
       ]
       const newMessages = { ...get().messagesBySession, [sessionId]: updated }

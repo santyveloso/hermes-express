@@ -133,12 +133,13 @@ function CopyButton({ text }: { text: string }) {
   )
 }
 
-export default function MessageBubble({ role, content, isStreaming, audioUrl, audioData, thought, toolCallCount, created_at, footnoteItems, onDelete, onRegenerate }: {
+export default function MessageBubble({ role, content, isStreaming, audioUrl, audioData, images, thought, toolCallCount, created_at, footnoteItems, onDelete, onRegenerate }: {
   role: 'user' | 'assistant' | 'system'
   content: string
   isStreaming?: boolean
   audioUrl?: string
   audioData?: string
+  images?: string[]
   thought?: string
   toolCallCount?: number
   created_at?: string
@@ -202,6 +203,21 @@ export default function MessageBubble({ role, content, isStreaming, audioUrl, au
         {(audioUrl || audioData) && (
           <div className={role === 'assistant' ? 'mb-2' : ''}>
             <AudioPlayer key={audioUrl || getAudioUrl({ audioUrl, audioData }) || ''} src={audioUrl || getAudioUrl({ audioUrl, audioData }) || ''} />
+          </div>
+        )}
+
+        {/* Image attachments */}
+        {images && images.length > 0 && (
+          <div className={`flex flex-wrap gap-2 ${role === 'user' ? '' : 'mb-2'}`}>
+            {images.map((img, i) => (
+              <img
+                key={i}
+                src={img}
+                alt={`Image ${i + 1}`}
+                className="max-w-[240px] max-h-[240px] rounded-xl object-cover border border-[var(--border)] cursor-pointer hover:opacity-90 transition-opacity"
+                onClick={() => window.open(img, '_blank')}
+              />
+            ))}
           </div>
         )}
 

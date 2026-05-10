@@ -289,6 +289,7 @@ def init_db():
             audio_data TEXT,
             thought TEXT,
             tool_call_count INTEGER,
+            images TEXT,
             FOREIGN KEY(session_id) REFERENCES sessions(id) ON DELETE CASCADE
         );
         CREATE TABLE IF NOT EXISTS app_runs (
@@ -336,6 +337,11 @@ def init_db():
     # Migration: add hidden column to sessions
     try:
         conn.execute("ALTER TABLE sessions ADD COLUMN hidden INTEGER DEFAULT 0")
+    except Exception:
+        pass
+    # Migration: add images column to messages
+    try:
+        conn.execute("ALTER TABLE messages ADD COLUMN images TEXT")
     except Exception:
         pass
     # Migration: add display_status column to task_results for frontend column tracking
@@ -401,7 +407,7 @@ def get_session_messages(session_id):
         # Orphan messages (sync'd before app_runs existed) are interleaved
         # by created_at, so old messages appear first and new ones at the bottom.
         msg_rows = conn.execute(
-            """SELECT rowid,id,role,content,created_at,audio_data as audioData,thought,tool_call_count as toolCallCount
+            """SELECT rowid,id,role,content,created_at,audio_data as audioData,thought,tool_call_count as toolCallCount,images
                FROM messages
                WHERE session_id=?
                ORDER BY created_at ASC, rowid ASC""",
@@ -459,6 +465,7 @@ def get_session_messages(session_id):
                 "audioData": r["audioData"],
                 "thought": r["thought"],
                 "toolCallCount": r["toolCallCount"],
+                "images": json.loads(r["images"]) if r.get("images") else None,
             }
             for r in ordered
         ]
@@ -487,14 +494,15 @@ def upsert_session(sess):
 
 
 def replace_session_messages(session_id, messages):
-    upsert_session({"id": session_id, "title": f"Chat {session_id[-6:]}", "updated_at": now_iso()})
+    upsert_session({"id": session_id, "title": f"Chat {session_id[-6:]}" if not session_id.startswith("mission_") else "Mission", "updated_at": now_iso()})
     with _db_lock, db() as conn:
         conn.execute("DELETE FROM messages WHERE session_id=?", (session_id,))
         for i, m in enumerate(messages):
             mid = m.get("id") or f"msg_{uuid.uuid4().hex[:12]}"
-            conn.execute("""INSERT INTO messages(id,session_id,role,content,created_at,audio_data,thought,tool_call_count)
-                          VALUES(?,?,?,?,?,?,?,?)""",
-                         (mid, session_id, m.get("role", "user"), m.get("content", ""), m.get("created_at") or f"{now_iso()}_{i:06d}", m.get("audioData"), m.get("thought"), m.get("toolCallCount")))
+            images_json = json.dumps(m.get("images") or []) if m.get("images") else None
+            conn.execute("""INSERT INTO messages(id,session_id,role,content,created_at,audio_data,thought,tool_call_count,images)
+                          VALUES(?,?,?,?,?,?,?,?,?)""",
+                         (mid, session_id, m.get("role", "user"), m.get("content", ""), m.get("created_at") or f"{now_iso()}_{i:06d}", m.get("audioData"), m.get("thought"), m.get("toolCallCount"), images_json))
         first_user = next((m for m in messages if m.get("role") == "user" and m.get("content")), None)
         title = (first_user.get("content")[:60] + ("..." if len(first_user.get("content", "")) > 60 else "")) if first_user else None
         if title:
@@ -532,6 +540,7 @@ def create_app_chat_run(body):
         raise ValueError("content required")
     model = body.get("model") or "hermes-agent"
     audio_data = body.get("audioData")
+    images = body.get("images") or []
     task_id = body.get("task_id") or ""
     hidden = body.get("hidden", False)
     upsert_session({"id": session_id, "title": f"Chat {time.strftime('%H:%M:%S')}", "updated_at": ts, "model": model, "hidden": 1 if hidden else 0})
@@ -544,7 +553,7 @@ def create_app_chat_run(body):
     base_ts = ts.rstrip('Z')
     user_ts = f"{base_ts}.000Z"
     assistant_ts = f"{base_ts}.999Z"
-    user_msg = {"id": user_id, "role": "user", "content": content, "created_at": user_ts, "audioData": audio_data}
+    user_msg = {"id": user_id, "role": "user", "content": content, "created_at": user_ts, "audioData": audio_data, "images": images}
     assistant_msg = {"id": assistant_id, "role": "assistant", "content": "", "created_at": assistant_ts}
     replace_session_messages(session_id, [*messages, user_msg, assistant_msg])
     run_id = f"app_run_{uuid.uuid4().hex[:12]}"
@@ -818,7 +827,14 @@ def app_run_worker(run_id):
         clean = [m for m in messages if not (m.get("role") == "assistant" and not m.get("content"))]
         last_user_index = max(i for i, m in enumerate(clean) if m.get("role") == "user")
         conversation_history = [{"role": m.get("role"), "content": m.get("content", "")} for m in clean[:last_user_index]]
-        started = gateway_json("/v1/runs", "POST", {"model": run["model"] or "hermes-agent", "input": run["input"], "conversation_history": conversation_history}, timeout=30)
+        # Embed images as data URIs in the current user input
+        current_input = run["input"]
+        last_msg = clean[last_user_index] if last_user_index < len(clean) else {}
+        user_images = last_msg.get("images") or []
+        if user_images:
+            img_md = "\n".join(f"![image]({img})" for img in user_images)
+            current_input = f"{img_md}\n\n{current_input}" if current_input else img_md
+        started = gateway_json("/v1/runs", "POST", {"model": run["model"] or "hermes-agent", "input": current_input, "conversation_history": conversation_history}, timeout=30)
         gateway_run_id = started.get("run_id")
         if not gateway_run_id:
             raise RuntimeError(f"gateway did not return run_id: {started}")

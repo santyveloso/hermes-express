@@ -13,6 +13,7 @@ export interface Message {
   id?: string
   audioUrl?: string // blob URL for voice messages (playable in chat) — ephemeral, recreated on load
   audioData?: string // base64 audio data — persisted in localStorage survives refresh
+  images?: string[] // base64 image data — displayed as thumbnails in chat
   thought?: string  // collapsible thinking/reasoning content (extracted from model response)
   toolCallCount?: number  // how many tool calls were made during this assistant response
   created_at?: string  // ISO timestamp for relative display

@@ -11,6 +11,7 @@ interface PendingFile {
   name: string
   size: number
   type: string
+  dataUrl?: string // base64 data URL for image preview
 }
 
 export default function ChatInput() {
@@ -65,15 +66,24 @@ export default function ChatInput() {
   const handleSend = () => {
     if ((!input.trim() && pendingFiles.length === 0)) return
     let text = input.trim()
-    if (pendingFiles.length > 0) {
-      const fileInfo = pendingFiles.map(f => `[Attached: ${f.name} (${(f.size / 1024).toFixed(1)}KB)]`).join('\n')
+    const images: string[] = []
+    const attachments: string[] = []
+    for (const f of pendingFiles) {
+      if (f.dataUrl) {
+        images.push(f.dataUrl)
+      } else {
+        attachments.push(`[Attached: ${f.name} (${(f.size / 1024).toFixed(1)}KB)]`)
+      }
+    }
+    if (attachments.length > 0) {
+      const fileInfo = attachments.join('\n')
       text = text ? `${fileInfo}\n\n${text}` : fileInfo
     }
     if (isStreaming) {
       stopStreaming()
-      setTimeout(() => send(text), 100)
+      setTimeout(() => send(text, { images }), 100)
     } else {
-      send(text)
+      send(text, { images })
     }
     setInput('')
     clearDraft()
@@ -93,13 +103,26 @@ export default function ChatInput() {
     el.style.height = Math.min(el.scrollHeight, 200) + 'px'
   }
 
-  const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleFileSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files || [])
-    const newFiles: PendingFile[] = files.map((f) => ({
-      name: f.name,
-      size: f.size,
-      type: f.type,
-    }))
+    const newFiles: PendingFile[] = await Promise.all(
+      files.map(async (f) => {
+        const entry: PendingFile = {
+          name: f.name,
+          size: f.size,
+          type: f.type,
+        }
+        // Read images as base64 for preview + sending
+        if (f.type.startsWith('image/')) {
+          try {
+            const buf = await f.arrayBuffer()
+            const base64 = btoa(new Uint8Array(buf).reduce((d, b) => d + String.fromCharCode(b), ''))
+            entry.dataUrl = `data:${f.type};base64,${base64}`
+          } catch { /* silent — preview not critical */ }
+        }
+        return entry
+      })
+    )
     setPendingFiles((prev) => [...prev, ...newFiles].slice(0, 5))
     if (fileInputRef.current) fileInputRef.current.value = ''
   }
@@ -256,8 +279,12 @@ export default function ChatInput() {
         <div className="flex flex-wrap gap-1.5 mb-2">
           {pendingFiles.map((file, i) => (
             <div key={i} className="flex items-center gap-1.5 px-2.5 py-1 rounded-xl glass-card text-xs text-[var(--text-secondary)]">
-              <File className="w-3 h-3 text-[var(--accent)] shrink-0" />
-              <span className="truncate max-w-[140px]">{file.name}</span>
+              {file.dataUrl ? (
+                <img src={file.dataUrl} alt={file.name} className="w-6 h-6 rounded object-cover shrink-0" />
+              ) : (
+                <File className="w-3 h-3 text-[var(--accent)] shrink-0" />
+              )}
+              <span className="truncate max-w-[100px]">{file.name}</span>
               <span className="text-[10px] text-[var(--text-muted)]">({(file.size / 1024).toFixed(1)}KB)</span>
               <button
                 onClick={() => removeFile(i)}
